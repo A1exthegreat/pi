@@ -3534,6 +3534,12 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
+	showInfo(infoMessage: string): void {
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.fg("accent", infoMessage), 1, 0));
+		this.ui.requestRender();
+	}
+
 	showWarning(warningMessage: string): void {
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(theme.fg("warning", `Warning: ${warningMessage}`), 1, 0));
@@ -5256,7 +5262,7 @@ Format your response as follows (use plain text, no markdown code fences):
 			return;
 		}
 
-		this.showWarning(`Plan generated with ${steps.length} steps. Executing...`);
+		this.showInfo(`Plan generated with ${steps.length} steps. Executing...`);
 
 		// Phase 2: Execute each step
 		const checkCommand = "npm run check";
@@ -5266,14 +5272,14 @@ Format your response as follows (use plain text, no markdown code fences):
 			const step = steps[i];
 			const stepNum = i + 1;
 
-			this.showWarning(`Step ${stepNum}/${steps.length}: ${step}`);
+			this.showInfo(`Step ${stepNum}/${steps.length}: ${step}`);
 
 			let success = false;
 			let lastError = "";
 
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
 				if (attempt > 0) {
-					this.showWarning(`Retry attempt ${attempt}/${maxRetries} for step ${stepNum}...`);
+					this.showInfo(`Retry attempt ${attempt}/${maxRetries} for step ${stepNum}...`);
 				}
 
 				const stepPrompt =
@@ -5303,7 +5309,7 @@ Format your response as follows (use plain text, no markdown code fences):
 				this.showWarning(`Step ${stepNum} failed after ${maxRetries + 1} attempts. Continuing with next step.`);
 			}
 
-			this.showWarning(`Step ${stepNum} complete.`);
+			this.showInfo(`Step ${stepNum} complete.`);
 		}
 
 		// Phase 3: Summary
@@ -5311,7 +5317,7 @@ Format your response as follows (use plain text, no markdown code fences):
 		await this.session.prompt(summaryPrompt);
 		await this.session.agent.waitForIdle();
 
-		this.showWarning("Task complete!");
+		this.showInfo("Task complete!");
 	}
 
 	private getLastAssistantText(): string {

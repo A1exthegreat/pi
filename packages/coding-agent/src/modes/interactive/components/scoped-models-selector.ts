@@ -1,15 +1,5 @@
 import type { Model } from "@earendil-works/pi-ai";
-import {
-	Container,
-	type Focusable,
-	fuzzyFilter,
-	getKeybindings,
-	Input,
-	Key,
-	matchesKey,
-	Spacer,
-	Text,
-} from "@earendil-works/pi-tui";
+import { Container, type Focusable, fuzzyFilter, getKeybindings, Input, Spacer, Text } from "@earendil-works/pi-tui";
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyText } from "./keybinding-hints.ts";
@@ -327,20 +317,14 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 			return;
 		}
 
-		// Ctrl+C - clear search or cancel if empty
-		if (matchesKey(data, Key.ctrl("c"))) {
+		// Cancel (ctrl+c / escape): clear search first if non-empty
+		if (kb.matches(data, "tui.select.cancel")) {
 			if (this.searchInput.getValue()) {
 				this.searchInput.setValue("");
 				this.refresh();
 			} else {
 				this.callbacks.onCancel();
 			}
-			return;
-		}
-
-		// Escape - cancel
-		if (matchesKey(data, Key.escape)) {
-			this.callbacks.onCancel();
 			return;
 		}
 

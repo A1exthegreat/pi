@@ -854,7 +854,7 @@ export class Editor implements Component, Focusable {
 		}
 
 		// Shift+Space - insert regular space
-		if (matchesKey(data, "shift+space")) {
+		if (kb.matches(data, "tui.editor.insertSpace")) {
 			this.insertCharacter(" ");
 			return;
 		}
