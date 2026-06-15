@@ -47,17 +47,13 @@
 - 如果 `packages/coding-agent/npm-shrinkwrap.json` 需要重新生成，运行 `node scripts/generate-coding-agent-shrinkwrap.mjs`（使用 `--check` 或 `npm run check` 验证）。带有生命周期脚本的新依赖需要审查并在该脚本中显式添加白名单条目；永远不要静默添加
 - 预提交钩子阻止 lockfile 提交，除非设置了 `PI_ALLOW_LOCKFILE_CHANGE=1`。除非用户希望提交 lockfile 变更，否则不要绕过
 
-## Git
+## Git 工作流（Worktree）
 
-当前工作目录中可能同时运行多个 pi 会话，每个会话修改不同的文件。触及自己变更之外的未暂存、已暂存或未跟踪文件的 Git 操作会破坏其他会话的工作。请遵循以下规则：
+使用 `git worktree` 管理多个并行分支的开发，避免频繁 stash/switch 切换上下文。
 
-提交：
+### 基本概念
 
-- 只提交**本**会话中**你**更改的文件
-- 显式暂存路径（`git add <path1> <path2>`）；永远不要使用 `git add -A` / `git add .`
-- 提交前运行 `git status` 并确认只暂存了你的文件
-- `packages/ai/src/models.generated.ts` 可随时与你的文件一起包含
-- 提交信息格式：`{feat,fix,docs}[(ai,tui,agent,coding-agent)]: <提交信息>（可选多行）`。信息应提供信息且简洁
+一个 worktree 是一个独立的检出副本，共享同一个 `.git` 目录。每个 worktree 有自己的工作目录、index 和 HEAD，但对象存储、引用和配置是共享的。
 
 永远不要运行（会破坏其他代理的工作或绕过检查）：
 
