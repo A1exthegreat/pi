@@ -26,7 +26,7 @@ npm run check        # Lint, format, and type check
 - `.npmrc` sets `save-exact=true` and `min-release-age=2`.
 - `package-lock.json` is the dependency ground truth. Pre-commit blocks accidental lockfile commits unless `PI_ALLOW_LOCKFILE_CHANGE=1` is set.
 - `npm run check` verifies pinned direct deps, native TypeScript import compatibility, and the generated coding-agent shrinkwrap.
-- CI installs with `npm ci --ignore-scripts`, and a scheduled workflow runs `npm audit --omit=dev`.
+- Install with `npm ci --ignore-scripts` for clean/CI-style builds.
 
 ## Project Rules
 
