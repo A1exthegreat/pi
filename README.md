@@ -23,7 +23,7 @@ npm run check        # Lint, format, and type check
 ## Supply-chain Hardening
 
 - Direct external dependencies are pinned to exact versions.
-- `.npmrc` sets `save-exact=true` and `min-release-age=2`.
+- `.npmrc` sets `save-exact=true`.
 - `package-lock.json` is the dependency ground truth. Pre-commit blocks accidental lockfile commits unless `PI_ALLOW_LOCKFILE_CHANGE=1` is set.
 - `npm run check` verifies pinned direct deps, native TypeScript import compatibility, and the generated coding-agent shrinkwrap.
 - Install with `npm ci --ignore-scripts` for clean/CI-style builds.
