@@ -165,6 +165,63 @@ describe("git tool", () => {
 		}
 	});
 
+	it("chaining with && runs both commands", async () => {
+		const repo = createTempGitRepo();
+		repos.push(repo);
+		writeFileSync(join(repo.dir, "a.txt"), "hello");
+		writeFileSync(join(repo.dir, "b.txt"), "world");
+
+		const tool = createGitTool(repo.dir);
+		const result = await tool.execute("call-1", {
+			command: 'add a.txt && commit -m "Add a.txt"',
+		});
+
+		const text = result.content.find((c) => c.type === "text")?.text ?? "";
+		// Should show commit output with file count
+		expect(text).toContain("1 file changed");
+
+		// b.txt should still be untracked
+		const statusResult = await tool.execute("call-2", { command: "status" });
+		const statusText = statusResult.content.find((c) => c.type === "text")?.text ?? "";
+		expect(statusText).toContain("b.txt");
+		expect(statusText).not.toContain("a.txt");
+	});
+
+	it("chaining with ; runs both commands", async () => {
+		const repo = createTempGitRepo();
+		repos.push(repo);
+		writeFileSync(join(repo.dir, "a.txt"), "hello");
+
+		const tool = createGitTool(repo.dir);
+		const result = await tool.execute("call-1", {
+			command: "add a.txt; status",
+		});
+
+		const text = result.content.find((c) => c.type === "text")?.text ?? "";
+		expect(text).toContain("a.txt");
+	});
+
+	it("chaining with quotes containing && treats them literally", async () => {
+		const repo = createTempGitRepo();
+		repos.push(repo);
+		writeFileSync(join(repo.dir, "readme.md"), "# hello");
+
+		const tool = createGitTool(repo.dir);
+		await tool.execute("call-1", { command: "add readme.md" });
+
+		const result = await tool.execute("call-2", {
+			command: 'commit -m "fix: add && build scripts"',
+		});
+
+		const text = result.content.find((c) => c.type === "text")?.text ?? "";
+		expect(text).toContain("1 file changed");
+
+		// Verify the commit message contains && literally
+		const logResult = await tool.execute("call-3", { command: "log --oneline" });
+		const logText = logResult.content.find((c) => c.type === "text")?.text ?? "";
+		expect(logText).toContain("fix: add && build scripts");
+	});
+
 	it("stash operations", async () => {
 		const repo = createTempGitRepo();
 		repos.push(repo);

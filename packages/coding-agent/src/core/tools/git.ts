@@ -64,6 +64,102 @@ export interface GitOperations {
 }
 
 /**
+ * Split a command string by shell control operators (&&, ||, ;) while
+ * respecting single-quoted, double-quoted, and backslash-escaped regions.
+ * Returns null if no operators are found.
+ */
+function splitShellCommand(command: string): { segments: string[]; separators: string[] } | null {
+	const segments: string[] = [];
+	const separators: string[] = [];
+	let current = "";
+	let inSingle = false;
+	let inDouble = false;
+	let i = 0;
+
+	while (i < command.length) {
+		const ch = command[i];
+
+		if (ch === "\\") {
+			current += ch;
+			i++;
+			if (i < command.length) current += command[i];
+			i++;
+			continue;
+		}
+
+		if (ch === "'" && !inDouble) {
+			inSingle = !inSingle;
+			current += ch;
+			i++;
+			continue;
+		}
+
+		if (ch === '"' && !inSingle) {
+			inDouble = !inDouble;
+			current += ch;
+			i++;
+			continue;
+		}
+
+		if (!inSingle && !inDouble) {
+			if (command.slice(i).startsWith("&&")) {
+				segments.push(current.trimEnd());
+				separators.push("&&");
+				current = "";
+				i += 2;
+				continue;
+			}
+			if (command.slice(i).startsWith("||")) {
+				segments.push(current.trimEnd());
+				separators.push("||");
+				current = "";
+				i += 2;
+				continue;
+			}
+			if (ch === ";") {
+				segments.push(current.trimEnd());
+				separators.push(";");
+				current = "";
+				i++;
+				continue;
+			}
+		}
+
+		current += ch;
+		i++;
+	}
+
+	if (separators.length === 0) return null;
+
+	segments.push(current.trimStart());
+	return { segments, separators };
+}
+
+/**
+ * Prepend "git" to each command segment separated by shell control operators.
+ * Segments that already start with "git " are preserved as-is.
+ * If no operators are found, behaves like `git ${command}`.
+ */
+function prependGitToEachCommand(command: string): string {
+	const trimmed = command.trim();
+	const result = splitShellCommand(trimmed);
+	if (!result) return `git ${trimmed}`;
+
+	const { segments, separators } = result;
+	let gitCommand = "";
+	for (let i = 0; i < segments.length; i++) {
+		const seg = segments[i] || "";
+		if (seg) {
+			gitCommand += seg.startsWith("git ") ? seg : `git ${seg}`;
+		}
+		if (i < separators.length) {
+			gitCommand += ` ${separators[i]} `;
+		}
+	}
+	return gitCommand;
+}
+
+/**
  * Create git operations using local git execution.
  */
 export function createLocalGitOperations(options?: { shellPath?: string }): GitOperations {
@@ -79,8 +175,8 @@ export function createLocalGitOperations(options?: { shellPath?: string }): GitO
 				throw new Error("aborted");
 			}
 
-			// Prepend "git" to the command
-			const gitCommand = `git ${command}`;
+			// Prepend "git" to each command segment (handles &&, ||, ; chaining)
+			const gitCommand = prependGitToEachCommand(command);
 
 			const child = spawn(shell, [...args, gitCommand], {
 				cwd,
@@ -291,6 +387,7 @@ export function createGitToolDefinition(
 		promptGuidelines: [
 			"Use this tool for all git operations instead of bash when possible",
 			"Do NOT prefix commands with 'git' - just write the subcommand (e.g. 'status', 'add file.ts', 'commit -m \"msg\"')",
+			"Supports chaining with &&, ||, ; to run multiple git commands in sequence",
 			"After making changes with write/edit tools, commit them with a descriptive message",
 		],
 		parameters: gitSchema,
