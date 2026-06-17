@@ -16,6 +16,12 @@
  */
 
 import { execSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const STATE_FILE = resolve(__dirname, "../.pi/skills/sync-upstream/state.json");
 
 const UPSTREAM = "upstream";
 const UPSTREAM_BRANCH = `${UPSTREAM}/main`;
@@ -55,6 +61,17 @@ function getLocalCount() {
 	return run(`git rev-list --count ${UPSTREAM_BRANCH}..${LOCAL_BRANCH}`);
 }
 
+// --- State ---
+
+function readState() {
+	if (!existsSync(STATE_FILE)) return {};
+	try {
+		return JSON.parse(readFileSync(STATE_FILE, "utf-8"));
+	} catch {
+		return {};
+	}
+}
+
 // --- Commands ---
 
 function cmdStatus() {
@@ -62,8 +79,20 @@ function cmdStatus() {
 	const base = getMergeBase();
 	const upCount = getUpstreamCount();
 	const localCount = getLocalCount();
+	const state = readState();
 
 	console.log(`Merge base:     ${base}`);
+	if (state.lastReviewedBase) {
+		if (state.lastReviewedBase === base) {
+			console.log(`State:          up to date (last reviewed at ${base.substring(0, 8)})`);
+		} else {
+			const newCount = run(
+				`git rev-list --count ${state.lastReviewedBase}..${base}`,
+				{ silent: true },
+			).trim();
+			console.log(`State:          last reviewed at ${state.lastReviewedBase.substring(0, 8)} (+${newCount} new merge-base commits)`);
+		}
+	}
 	console.log(`Upstream ahead: ${upCount} commits`);
 	console.log(`Local ahead:    ${localCount} commits`);
 	console.log();
@@ -73,16 +102,28 @@ function cmdStatus() {
 		return;
 	}
 
-	console.log("=== Recent upstream commits (newest 15) ===");
-	const log = run(`git log --oneline ${LOCAL_BRANCH}..${UPSTREAM_BRANCH} -15`);
-	console.log(log);
-	if (Number(upCount) > 15) {
-		console.log(`... and ${Number(upCount) - 15} more`);
+	// Show new commits (after last reviewed base) if state exists, otherwise all
+	const rangeStart = state.lastReviewedBase || LOCAL_BRANCH;
+
+	console.log("=== New upstream commits (newest 15) ===");
+	if (state.lastReviewedBase === base) {
+		console.log("(no new commits since last review)");
+	} else {
+		const newCount = state.lastReviewedBase
+			? run(`git rev-list --count ${rangeStart}..${UPSTREAM_BRANCH}`, { silent: true }).trim()
+			: upCount;
+		const log = run(`git log --oneline ${rangeStart}..${UPSTREAM_BRANCH} -15`);
+		if (log) {
+			console.log(log);
+			if (Number(newCount) > 15) {
+				console.log(`... and ${Number(newCount) - 15} more`);
+			}
+		}
 	}
 
 	console.log();
 	console.log("=== Upstream change summary ===");
-	const stat = run(`git diff --stat ${LOCAL_BRANCH}..${UPSTREAM_BRANCH}`);
+	const stat = run(`git diff --stat ${rangeStart}..${UPSTREAM_BRANCH}`);
 	const lines = stat.split("\n");
 	const tail = lines.slice(-5);
 	for (const line of tail) console.log(line);
@@ -217,6 +258,13 @@ function cmdBase() {
 	console.log(getMergeBase());
 }
 
+function cmdMarkReviewed() {
+	ensureUpstreamFetched();
+	const base = getMergeBase();
+	writeFileSync(STATE_FILE, JSON.stringify({ lastReviewedBase: base }, null, 2) + "\n");
+	console.log(`Marked reviewed at merge-base: ${base}`);
+}
+
 function getConflictingFiles() {
 	const base = getMergeBase();
 	const localFiles = run(`git diff --name-only ${base}..${LOCAL_BRANCH}`)
@@ -240,7 +288,8 @@ Commands:
   pick <sha...>       Cherry-pick one or more upstream commits
   pick-range <a> <b>  Cherry-pick a commit range (a^..b)
   grab <path...>      Checkout specific files from upstream/main
-  base                Print the merge-base SHA`);
+  base                Print the merge-base SHA
+  mark-reviewed       Record current merge-base as reviewed`);
 	process.exit(0);
 }
 
@@ -268,6 +317,9 @@ switch (command) {
 		break;
 	case "base":
 		cmdBase();
+		break;
+	case "mark-reviewed":
+		cmdMarkReviewed();
 		break;
 	default:
 		console.error(`Unknown command: ${command}`);

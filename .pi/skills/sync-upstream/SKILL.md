@@ -71,7 +71,7 @@ Direct provider access has been removed. All models now route through the `openc
 
 The underlying API protocol implementations (`anthropic.ts`, `openai-completions.ts`, `openai-responses.ts`, `google.ts`) are kept because the opencode relay speaks those protocols. The `register-builtins.ts` registers exactly 4 API types.
 
-**Impact on upstream sync**: Any upstream commit that adds a new direct provider (e.g., `mistral.ts`, `bedrock.ts`), adds new `KnownProvider` values, adds new `ENV_MAP` entries, or modifies `generate-models.ts` to fetch from new sources should be **skipped**. Changes to the 4 existing API protocol implementations (anthropic, openai-completions, openai-responses, google) are safe to pick if they fix bugs.
+**Impact on upstream sync**: All model-related upstream commits should be **skipped**. This includes: any commit that adds/modifies model metadata, regenerates `models.generated.ts` or `image-models.generated.ts`, changes `generate-models.ts` (new sources, new models, metadata), adds/removes/renames models, or modifies model name mappings. This fork has a minimal, hand-curated model set; upstream model registry changes are not applicable. All `packages/ai/` commits (fix and feat) are skipped entirely. Also: any upstream commit that adds a new direct provider (e.g., `mistral.ts`, `bedrock.ts`), adds new `KnownProvider` values, or adds new `ENV_MAP` entries should be **skipped**. Changes to the 4 existing API protocol implementations (anthropic, openai-completions, openai-responses, google) are safe to pick if they fix bugs.
 
 ### Visual Assist Model Routing (fork-specific feature)
 
@@ -106,6 +106,9 @@ When reviewing upstream commits, use these rules:
 | -------------------------------------------------- | ------------------ | ------------------------------------------------------------ |
 | Bug fix in source code                             | **Recommend pick** | Generally safe and useful                                    |
 | Bug fix in tests                                   | **Recommend pick** | Keep test coverage current                                   |
+| Bug fix in `packages/ai/` (any commit)             | **Skip**           | Packages/ai model registry is hand-curated; all ai package changes ignored |
+| Feat in `packages/ai/` (any commit)                | **Skip**           | Same as above                                                |
+| All model-related commits (metadata, regeneration, names, etc.) | **Skip** | Fork has hand-curated model set; all model changes ignored |
 | Bug fix in API protocols (anthropic/openai/google) | **Recommend pick** | Relay depends on these; fixes are safe                       |
 | New feature                                        | **Ask user**       | User decides based on their needs                            |
 | pi.dev URL changes                                 | **Skip**           | This fork has disabled all pi.dev endpoints                  |
@@ -120,7 +123,7 @@ When reviewing upstream commits, use these rules:
 | `generate-models.ts` new source additions          | **Skip**           | Model generation scoped to opencode/deepseek only            |
 | CONTRIBUTING/SECURITY/docs                         | **Skip**           | These files were deleted in this fork                        |
 | Dependency updates                                 | **Caution**        | Check lockfile impact; run `npm install --ignore-scripts` after |
-| Model registry updates (`models.generated.ts`)     | **Caution**        | Only safe if changes are within opencode/deepseek sections   |
+| Model registry updates (`models.generated.ts`)     | **Skip**           | All packages/ai commits are skipped; fork has hand-curated model set |
 | Refactoring                                        | **Recommend pick** | Safe unless it touches the modified files listed above       |
 | Release commits                                    | **Skip**           | Version bumps and changelog entries are fork-specific        |
 | CI/workflow changes                                | **Ask user**       | Workflows were kept but may need updating                    |
@@ -172,27 +175,37 @@ node scripts/sync-upstream.mjs conflicts
 
 Cross-reference the conflicting files list with the "Modified Source Files" section above. Files in both lists are high-risk.
 
-### Step 4: Classify and recommend
+### Step 4: Filter to new commits only
 
-For each upstream commit, apply the classification rules from the table above. Present a grouped summary to the user:
+Read the state file to determine which commits have already been reviewed:
+
+```bash
+cat .pi/skills/sync-upstream/state.json
+```
+
+If `lastReviewedBase` is set and matches the current merge-base, there are no new commits to review and you can stop. The `status` command already shows this.
+
+### Step 5: Classify and recommend
+
+For each **new** upstream commit, apply the classification rules from the table above. Present a grouped summary to the user:
 
 ```
 Recommended to pick (N commits):
-  - abc1234 fix(ai): handle edge case in streaming
-  - def5678 fix(tui): fix CJK text wrapping
+  - abc1234 fix(tui): fix CJK text wrapping
+  - def5678 fix(coding-agent): handle edge case
 
 Ask for your decision (N commits):
   - ghi9012 feat(coding-agent): add new export format
   - jkl3456 feat(agent): add new hook event
 
 Recommended to skip (N commits):
-  - mno7890 chore: Release v0.80.0 (release commit)
+  - mno7890 fix(ai): update model metadata (packages/ai → skip)
   - pqr1234 docs: update pi.dev links (branding change)
 ```
 
 Let the user confirm before proceeding.
 
-### Step 5: Cherry-pick selected commits
+### Step 6: Cherry-pick selected commits
 
 ```bash
 node scripts/sync-upstream.mjs pick <sha1> <sha2> <sha3>
@@ -210,7 +223,7 @@ For specific files only:
 node scripts/sync-upstream.mjs grab <path1> <path2>
 ```
 
-### Step 6: Verify
+### Step 7: Verify
 
 ```bash
 npm run check
@@ -218,7 +231,17 @@ npm run check
 
 Fix any errors. If `npm run check` fails on test assertions, update the tests to match the new upstream behavior while preserving the fork's customizations.
 
-### Step 7: Commit
+### Step 8: Mark as reviewed
+
+After all cherry-picks are committed, update the state file so these commits won't be re-scanned next time:
+
+```bash
+node scripts/sync-upstream.mjs mark-reviewed
+```
+
+This records the current merge-base SHA in `.pi/skills/sync-upstream/state.json`.
+
+### Step 9: Commit state
 
 Review staged changes if any commits were applied with conflict warnings:
 
