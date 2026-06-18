@@ -2271,8 +2271,12 @@ export class InteractiveMode {
 		// so they work correctly regardless of which editor is active
 		this.defaultEditor.onEscape = () => {
 			if (this.session.isStreaming) {
+				this.ui.scrollToBottom();
+				this.showScrollIndicator();
 				this.restoreQueuedMessagesToEditor({ abort: true });
 			} else if (this.session.isBashRunning) {
+				this.ui.scrollToBottom();
+				this.showScrollIndicator();
 				this.session.abortBash();
 			} else if (this.isBashMode) {
 				this.editor.setText("");
@@ -2321,12 +2325,15 @@ export class InteractiveMode {
 		// Viewport scroll handlers
 		this.defaultEditor.onAction("app.scroll.pageUp", () => {
 			this.ui.scrollUp(this.ui.terminal.rows);
+			this.showScrollIndicator();
 		});
 		this.defaultEditor.onAction("app.scroll.pageDown", () => {
 			this.ui.scrollDown(this.ui.terminal.rows);
+			this.showScrollIndicator();
 		});
 		this.defaultEditor.onAction("app.scroll.toBottom", () => {
 			this.ui.scrollToBottom();
+			this.showScrollIndicator();
 		});
 
 		this.defaultEditor.onChange = (text: string) => {
@@ -2334,6 +2341,13 @@ export class InteractiveMode {
 			this.isBashMode = text.trimStart().startsWith("!");
 			if (wasBashMode !== this.isBashMode) {
 				this.updateEditorBorderColor();
+			}
+			// When user types while scrolled up, auto-scroll to bottom so the
+			// editor is visible. This prevents the "can't see what I'm typing"
+			// problem when browsing history.
+			if (this.ui.isScrolled() && text.length > 0) {
+				this.ui.scrollToBottom();
+				this.showScrollIndicator();
 			}
 		};
 
@@ -2499,6 +2513,8 @@ export class InteractiveMode {
 						this.editor.setText(text);
 						return;
 					}
+					this.ui.scrollToBottom();
+					this.showScrollIndicator();
 					this.editor.addToHistory?.(text);
 					await this.handleBashCommand(command, isExcluded);
 					this.isBashMode = false;
@@ -2533,6 +2549,7 @@ export class InteractiveMode {
 			// Normal message submission
 			// First, scroll to bottom if user was viewing older content
 			this.ui.scrollToBottom();
+			this.showScrollIndicator();
 			// Move any pending bash components to chat
 			this.flushPendingBashComponents();
 
@@ -2905,6 +2922,18 @@ export class InteractiveMode {
 	 * If multiple status messages are emitted back-to-back (without anything else being added to the chat),
 	 * we update the previous status line instead of appending new ones to avoid log spam.
 	 */
+	/** Update the footer scroll indicator based on current scroll state. */
+	private showScrollIndicator(): void {
+		if (this.ui.isScrolled()) {
+			const scrollOffset = this.ui.getScrollOffset();
+			const label = `↑ ${scrollOffset} lines · ${keyText("app.scroll.toBottom")} to return`;
+			this.footerDataProvider.setExtensionStatus("scroll", theme.fg("muted", label));
+		} else {
+			this.footerDataProvider.setExtensionStatus("scroll", undefined);
+		}
+		this.ui.requestRender();
+	}
+
 	private showStatus(message: string): void {
 		const children = this.chatContainer.children;
 		const last = children.length > 0 ? children[children.length - 1] : undefined;
