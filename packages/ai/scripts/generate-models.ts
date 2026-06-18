@@ -215,12 +215,20 @@ async function generateModels() {
 	];
 	allModels.push(...deepseekV4Models);
 
-	for (const model of allModels) {
+	// Only keep DeepSeek and OpenCode providers
+	const allowedProviders = new Set(["deepseek", "opencode", "opencode-go"]);
+	const filteredModels = allModels.filter((m) => allowedProviders.has(m.provider));
+	const removedCount = allModels.length - filteredModels.length;
+	if (removedCount > 0) {
+		console.log(`Filtered out ${removedCount} model(s) from non-whitelisted providers`);
+	}
+
+	for (const model of filteredModels) {
 		applyThinkingLevelMetadata(model);
 	}
 
 	const providers: Record<string, Record<string, Model<any>>> = {};
-	for (const model of allModels) {
+	for (const model of filteredModels) {
 		if (!providers[model.provider]) {
 			providers[model.provider] = {};
 		}
@@ -285,8 +293,8 @@ export const MODELS = {
 	writeFileSync(join(packageRoot, "src/models.generated.ts"), output);
 	console.log("Generated src/models.generated.ts");
 
-	const totalModels = allModels.length;
-	const reasoningModels = allModels.filter(m => m.reasoning).length;
+	const totalModels = filteredModels.length;
+	const reasoningModels = filteredModels.filter(m => m.reasoning).length;
 
 	console.log(`\nModel Statistics:`);
 	console.log(`  Total tool-capable models: ${totalModels}`);
