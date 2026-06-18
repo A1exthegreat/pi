@@ -11,8 +11,8 @@
  *
  * Workflow:
  * 1. Generate a step-by-step plan from the task description
- * 2. Parse plan steps (auto-detected from "Plan:" / "## Plan" sections)
- * 3. Ask for confirmation to proceed
+ * 2. Parse plan steps (auto-detected from numbered steps)
+ * 3. Show plan in editor - user can modify steps before execution
  * 4. Execute each step automatically with check-commit loop:
  *    a. Send step prompt to LLM
  *    b. Run check command after changes
@@ -127,6 +127,7 @@ interface TaskState {
 	retryCount: number;
 	checkCommand: string;
 	maxRetries: number;
+	planText?: string; // Raw plan text for editing
 }
 
 // ============================================================================
@@ -142,6 +143,7 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 		retryCount: 0,
 		checkCommand: DEFAULT_CHECK_CMD,
 		maxRetries: DEFAULT_MAX_RETRIES,
+		planText: undefined,
 	};
 
 	let generatePlanForTask = "";
@@ -186,6 +188,7 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			retryCount: state.retryCount,
 			checkCommand: state.checkCommand,
 			maxRetries: state.maxRetries,
+			planText: state.planText,
 		});
 	}
 
@@ -195,6 +198,7 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 		state.steps = [];
 		state.currentStep = 0;
 		state.retryCount = 0;
+		state.planText = undefined;
 		ctx.ui.setStatus("task-mode", undefined);
 		ctx.ui.setWidget("task-progress", undefined);
 		persistState();
@@ -259,7 +263,7 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 	pi.on("agent_end", async (event, ctx) => {
 		if (!state.running) return;
 
-		// Phase 1: After plan generation, parse steps
+		// Phase 1: After plan generation, show plan editor
 		if (generatePlanForTask && state.steps.length === 0) {
 			const lastAssistant = [...event.messages].reverse().find(isAssistantMessage);
 			if (!lastAssistant) return;
@@ -280,20 +284,43 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 				return;
 			}
 
-			persistState();
-			updateStatus(ctx);
+			// Store raw plan text for editing
+			state.planText = text;
 
-			// Show plan and ask for confirmation
-			const stepList = state.steps.map((s, i) => `  ${i + 1}. ${s}`).join("\n");
-			const confirmed = await ctx.ui.confirm(
-				"Execute Task Plan?",
-				`Task: ${state.task}\n\n${stepList}\n\n${state.steps.length} steps. The agent will auto-commit after each step.`,
-			);
+			// Format plan for editor (show steps in edit-friendly format)
+			const planForEditor = state.steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
+			const header = `Task: ${state.task}\n\nEdit the plan below. You can:\n- Add, remove, or modify steps\n- Then press Enter to execute, or Escape to cancel\n\n## Plan\n`;
 
-			if (!confirmed) {
+			const editedPlan = await ctx.ui.editor(`${header}${planForEditor}`);
+
+			// User cancelled (pressed Escape)
+			if (editedPlan === undefined) {
 				stopTask(ctx, "cancelled");
 				return;
 			}
+
+			// Parse the edited plan
+			const editedSteps = parsePlanSteps(editedPlan);
+
+			if (editedSteps.length === 0) {
+				pi.sendMessage(
+					{
+						customType: "task-error",
+						content: "Could not parse any steps from your edited plan. Please use numbered steps.",
+						display: true,
+					},
+					{ triggerTurn: false },
+				);
+				stopTask(ctx, "failed: no plan steps after edit");
+				return;
+			}
+
+			// Apply edited steps
+			state.steps = editedSteps;
+			state.planText = editedPlan;
+			persistState();
+			updateStatus(ctx);
+			ctx.ui.notify(`Plan updated: ${state.steps.length} steps`, "info");
 
 			// Start execution
 			generatePlanForTask = "";

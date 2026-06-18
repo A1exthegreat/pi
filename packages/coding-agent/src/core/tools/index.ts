@@ -29,6 +29,7 @@ export {
 export {
 	createGitTool,
 	createGitToolDefinition,
+	createLocalGitOperations,
 	type GitOperations,
 	type GitToolDetails,
 	type GitToolInput,
