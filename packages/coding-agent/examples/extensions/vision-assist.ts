@@ -253,7 +253,7 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 		name: "describe_image",
 		label: "Describe Image",
 		description:
-			"Describe an image using a vision-capable AI model. Use this tool when you need to analyze screenshots, diagrams, UI mockups, photos, or any other image content. Provide either a file path to an image or base64-encoded image data. Returns a detailed text description suitable for further analysis.",
+			"Describe an image using a vision-capable AI model. Use this tool when you need to analyze screenshots, diagrams, UI mockups, photos, or any other image content. Provide either a file path to an image or base64-encoded image data. Optionally provide a message to ask a specific question about the image. Returns a detailed text description suitable for further analysis.",
 		promptSnippet: "Describe an image using a vision model (file path or base64 data)",
 		promptGuidelines: [
 			"Use describe_image when the user asks you to analyze screenshot content, diagrams, or images.",
@@ -270,6 +270,11 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 				Type.String({
 					description:
 						"MIME type of the image_data (e.g., image/png, image/jpeg). Required if image_data is provided.",
+				}),
+			),
+			message: Type.Optional(
+				Type.String({
+					description: "Optional question or instruction about the image to guide the description.",
 				}),
 			),
 		}),
@@ -326,10 +331,19 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 			}
 
 			// Describe
-			const description = await describeImage(image, visionRef.model, visionRef.apiKey, visionRef.headers, signal);
+			const description = await describeImage(
+				image,
+				visionRef.model,
+				visionRef.apiKey,
+				visionRef.headers,
+				signal,
+				params.message,
+			);
 
-			// Cache result (only when no custom message, as message affects description)
-			cache.set(image.data, description);
+			// Cache result (skip cache when message is present, as message affects description)
+			if (!params.message) {
+				cache.set(image.data, description);
+			}
 
 			return {
 				content: [{ type: "text", text: `[Image description: ${description}]` }],
