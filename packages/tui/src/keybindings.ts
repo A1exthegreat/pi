@@ -40,6 +40,10 @@ export interface Keybindings {
 	"tui.select.pageDown": true;
 	"tui.select.confirm": true;
 	"tui.select.cancel": true;
+	// Viewport scrolling
+	"tui.scroll.pageUp": true;
+	"tui.scroll.pageDown": true;
+	"tui.scroll.toBottom": true;
 	// Debug
 	"tui.debug": true;
 }
@@ -137,6 +141,18 @@ export const TUI_KEYBINDINGS = {
 	"tui.select.cancel": {
 		defaultKeys: ["escape", "ctrl+c"],
 		description: "Cancel selection",
+	},
+	"tui.scroll.pageUp": {
+		defaultKeys: "shift+pageUp",
+		description: "Scroll viewport page up",
+	},
+	"tui.scroll.pageDown": {
+		defaultKeys: "shift+pageDown",
+		description: "Scroll viewport page down",
+	},
+	"tui.scroll.toBottom": {
+		defaultKeys: "shift+end",
+		description: "Scroll viewport to bottom",
 	},
 	"tui.debug": {
 		defaultKeys: "shift+ctrl+d",

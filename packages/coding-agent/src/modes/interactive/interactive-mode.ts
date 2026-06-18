@@ -2318,6 +2318,17 @@ export class InteractiveMode {
 		this.defaultEditor.onAction("app.session.fork", () => this.showUserMessageSelector());
 		this.defaultEditor.onAction("app.session.resume", () => this.showSessionSelector());
 
+		// Viewport scroll handlers
+		this.defaultEditor.onAction("app.scroll.pageUp", () => {
+			this.ui.scrollUp(this.ui.terminal.rows);
+		});
+		this.defaultEditor.onAction("app.scroll.pageDown", () => {
+			this.ui.scrollDown(this.ui.terminal.rows);
+		});
+		this.defaultEditor.onAction("app.scroll.toBottom", () => {
+			this.ui.scrollToBottom();
+		});
+
 		this.defaultEditor.onChange = (text: string) => {
 			const wasBashMode = this.isBashMode;
 			this.isBashMode = text.trimStart().startsWith("!");
@@ -2520,7 +2531,9 @@ export class InteractiveMode {
 			}
 
 			// Normal message submission
-			// First, move any pending bash components to chat
+			// First, scroll to bottom if user was viewing older content
+			this.ui.scrollToBottom();
+			// Move any pending bash components to chat
 			this.flushPendingBashComponents();
 
 			if (this.onInputCallback) {

@@ -53,6 +53,9 @@ export interface AppKeybindings {
 	"app.tree.filter.all": true;
 	"app.tree.filter.cycleForward": true;
 	"app.tree.filter.cycleBackward": true;
+	"app.scroll.pageUp": true;
+	"app.scroll.pageDown": true;
+	"app.scroll.toBottom": true;
 }
 
 export type AppKeybinding = keyof AppKeybindings;
@@ -203,6 +206,18 @@ export const KEYBINDINGS = {
 	"app.tree.filter.cycleBackward": {
 		defaultKeys: "shift+ctrl+o",
 		description: "Tree filter: cycle backward",
+	},
+	"app.scroll.pageUp": {
+		defaultKeys: "shift+pageUp",
+		description: "Scroll viewport page up",
+	},
+	"app.scroll.pageDown": {
+		defaultKeys: "shift+pageDown",
+		description: "Scroll viewport page down",
+	},
+	"app.scroll.toBottom": {
+		defaultKeys: "shift+end",
+		description: "Scroll viewport to bottom",
 	},
 } as const satisfies KeybindingDefinitions;
 
