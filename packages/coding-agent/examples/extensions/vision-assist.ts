@@ -26,6 +26,7 @@ import {
 	type TextContent,
 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { resizeImage } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 // ============================================================================
@@ -123,7 +124,9 @@ async function describeImage(
 	apiKey: string,
 	headers: Record<string, string> | undefined,
 	signal: AbortSignal | undefined,
+	message?: string,
 ): Promise<string> {
+	const promptText = message?.trim() || "Describe this image:";
 	const result = await completeSimple(
 		visionModel,
 		{
@@ -131,7 +134,7 @@ async function describeImage(
 			messages: [
 				{
 					role: "user",
-					content: [{ type: "text", text: "Describe this image:" }, image],
+					content: [{ type: "text", text: promptText }, image],
 					timestamp: Date.now(),
 				},
 			],
@@ -155,7 +158,7 @@ async function describeImage(
 // Image Reading from File
 // ============================================================================
 
-function readImageFromPath(filePath: string, cwd: string): ImageContent {
+async function readImageFromPath(filePath: string, cwd: string): Promise<ImageContent> {
 	const resolvedPath = isAbsolute(filePath) ? filePath : `${cwd}/${filePath}`;
 	const stat = statSync(resolvedPath);
 	if (!stat.isFile()) {
@@ -163,7 +166,6 @@ function readImageFromPath(filePath: string, cwd: string): ImageContent {
 	}
 
 	const data = readFileSync(resolvedPath);
-	const base64Data = data.toString("base64");
 
 	// Detect mime type from extension
 	const ext = resolvedPath.split(".").pop()?.toLowerCase();
@@ -180,9 +182,20 @@ function readImageFromPath(filePath: string, cwd: string): ImageContent {
 	};
 	const mimeType = mimeMap[ext ?? ""] ?? "image/png";
 
+	// Compress/resize image to stay within model limits
+	const resized = await resizeImage(data, mimeType);
+	if (resized) {
+		return {
+			type: "image",
+			data: resized.data,
+			mimeType: resized.mimeType,
+		};
+	}
+
+	// Fallback to original if resize fails
 	return {
 		type: "image",
-		data: base64Data,
+		data: data.toString("base64"),
 		mimeType,
 	};
 }
@@ -265,7 +278,7 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 			let image: ImageContent;
 
 			if (params.file_path) {
-				image = readImageFromPath(params.file_path, ctx.cwd);
+				image = await readImageFromPath(params.file_path, ctx.cwd);
 			} else if (params.image_data) {
 				image = {
 					type: "image",
@@ -315,7 +328,7 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 			// Describe
 			const description = await describeImage(image, visionRef.model, visionRef.apiKey, visionRef.headers, signal);
 
-			// Cache result
+			// Cache result (only when no custom message, as message affects description)
 			cache.set(image.data, description);
 
 			return {
@@ -364,9 +377,24 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 			return;
 		}
 
+		// Compress images before sending to vision model
+		const compressedImages = await Promise.all(
+			uncached.map(async (loc) => {
+				const buffer = Buffer.from(loc.image.data, "base64");
+				const resized = await resizeImage(buffer, loc.image.mimeType);
+				if (resized) {
+					return {
+						...loc,
+						image: { type: "image" as const, data: resized.data, mimeType: resized.mimeType },
+					};
+				}
+				return loc;
+			}),
+		);
+
 		// Describe uncached images in parallel
 		const results = await Promise.allSettled(
-			uncached.map((loc) =>
+			compressedImages.map((loc) =>
 				describeImage(loc.image, visionRef.model, visionRef.apiKey, visionRef.headers, ctx.signal),
 			),
 		);
@@ -380,7 +408,7 @@ export default function visionAssistExtension(pi: ExtensionAPI) {
 				continue;
 			}
 
-			const uncachedIndex = uncached.indexOf(loc);
+			const uncachedIndex = compressedImages.indexOf(loc);
 			const result = results[uncachedIndex];
 
 			if (result.status === "fulfilled") {
