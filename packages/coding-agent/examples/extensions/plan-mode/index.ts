@@ -6,6 +6,7 @@
  *
  * Features:
  * - /plan command or Ctrl+Alt+P to toggle
+ * - /plan-task <task> to generate a plan from a task description
  * - Bash restricted to allowlisted read-only commands
  * - Extracts numbered plan steps from "Plan:" sections
  * - [DONE:n] markers to complete steps during execution
@@ -35,10 +36,27 @@ function getTextContent(message: AssistantMessage): string {
 		.join("\n");
 }
 
+const PLAN_GENERATION_PROMPT = `You are a planning assistant. Create a clear, step-by-step implementation plan.
+
+Analyze the request and produce a numbered list of steps. Each step should be:
+- Concrete and actionable (e.g., "Create file X with Y interface", "Refactor Z")
+- Ordered logically (dependencies first)
+- Sized so each step can be implemented in a single agent turn
+
+Format your response as:
+
+Plan:
+1. First step description
+2. Second step description
+...
+
+Do NOT execute the plan. Only describe the steps.`;
+
 export default function planModeExtension(pi: ExtensionAPI): void {
 	let planModeEnabled = false;
 	let executionMode = false;
 	let todoItems: TodoItem[] = [];
+	let generatePlanPending = false;
 
 	pi.registerFlag("plan", {
 		description: "Start in plan mode (read-only exploration)",
@@ -99,6 +117,37 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 	pi.registerCommand("plan", {
 		description: "Toggle plan mode (read-only exploration)",
 		handler: async (_args, ctx) => togglePlanMode(ctx),
+	});
+
+	pi.registerCommand("plan-task", {
+		description: "Generate a plan from a task description and explore read-only",
+		handler: async (args, ctx) => {
+			if (!args.trim()) {
+				ctx.ui.notify("Usage: /plan-task <description of what you want to do>", "error");
+				return;
+			}
+
+			await ctx.waitForIdle();
+
+			// Enable plan mode if not already
+			if (!planModeEnabled) {
+				planModeEnabled = true;
+				pi.setActiveTools(PLAN_MODE_TOOLS);
+			}
+			executionMode = false;
+			todoItems = [];
+			generatePlanPending = true;
+			updateStatus(ctx);
+			persistState();
+
+			ctx.ui.notify("Generating plan...", "info");
+
+			// Send task with plan generation instructions
+			pi.sendUserMessage(
+				`${PLAN_GENERATION_PROMPT}\n\nTask: ${args.trim()}\n\nCreate a detailed plan with numbered steps under a "Plan:" header. Do not execute, only plan.`,
+				{ deliverAs: "followUp" },
+			);
+		},
 	});
 
 	pi.registerCommand("todos", {
@@ -216,8 +265,70 @@ After completing a step, include a [DONE:n] tag in your response.`,
 		persistState();
 	});
 
-	// Handle plan completion and plan mode UI
+	// Handle plan generation from /plan-task + plan completion UI
 	pi.on("agent_end", async (event, ctx) => {
+		// Handle plan generation response from /plan-task
+		if (generatePlanPending && planModeEnabled) {
+			generatePlanPending = false;
+			persistState();
+
+			const lastAssistant = [...event.messages].reverse().find(isAssistantMessage);
+			if (lastAssistant) {
+				const extracted = extractTodoItems(getTextContent(lastAssistant));
+				if (extracted.length > 0) {
+					todoItems = extracted;
+					updateStatus(ctx);
+					persistState();
+
+					const todoListText = todoItems.map((t, i) => `${i + 1}. ☐ ${t.text}`).join("\n");
+					pi.sendMessage(
+						{
+							customType: "plan-todo-list",
+							content: `**Plan Steps (${todoItems.length}):**\n\n${todoListText}`,
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+				} else {
+					ctx.ui.notify(
+						"Could not parse plan steps. The assistant should output a numbered list under 'Plan:'.",
+						"warning",
+					);
+				}
+			}
+
+			if (todoItems.length === 0) return;
+
+			const choice = await ctx.ui.select("Plan generated - what next?", [
+				"Execute the plan (track progress)",
+				"Stay in plan mode",
+				"Refine the plan",
+			]);
+
+			if (choice?.startsWith("Execute")) {
+				planModeEnabled = false;
+				executionMode = true;
+				pi.setActiveTools(NORMAL_MODE_TOOLS);
+				updateStatus(ctx);
+				persistState();
+
+				pi.sendMessage(
+					{
+						customType: "plan-mode-execute",
+						content: `Execute the plan. Start with: ${todoItems[0].text}`,
+						display: true,
+					},
+					{ triggerTurn: true },
+				);
+			} else if (choice === "Refine the plan") {
+				const refinement = await ctx.ui.editor("Refine the plan:", "");
+				if (refinement?.trim()) {
+					pi.sendUserMessage(refinement.trim());
+				}
+			}
+			return;
+		}
+
 		// Check if execution is complete
 		if (executionMode && todoItems.length > 0) {
 			if (todoItems.every((t) => t.completed)) {
