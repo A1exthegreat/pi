@@ -262,6 +262,8 @@ export class InteractiveMode {
 
 	// Thinking block visibility state
 	private hideThinkingBlock = false;
+	private thinkingExpanded = false;
+	// The above field is used by Ctrl+T toggle
 
 	// Skill commands: command name -> skill file path
 	private skillCommands = new Map<string, string>();
@@ -3474,21 +3476,46 @@ export class InteractiveMode {
 	}
 
 	private toggleThinkingBlockVisibility(): void {
-		this.hideThinkingBlock = !this.hideThinkingBlock;
-		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
+		// Cycle through 3 states: show -> collapsed -> expanded -> collapsed...
+		if (!this.hideThinkingBlock) {
+			this.hideThinkingBlock = true;
+			this.thinkingExpanded = false;
+			this.showStatus("Thinking: collapsed (click [+] or Ctrl+T to expand)");
+		} else if (this.thinkingExpanded) {
+			this.thinkingExpanded = false;
+			this.showStatus("Thinking: collapsed");
+		} else {
+			this.thinkingExpanded = true;
+			this.showStatus("Thinking: expanded (Ctrl+T to collapse)");
+		}
 
-		// Rebuild chat from session messages
+		// Update components
+		for (const child of this.chatContainer.children) {
+			if (child instanceof AssistantMessageComponent) {
+				child.setHideThinkingBlock(this.hideThinkingBlock);
+				if (this.thinkingExpanded) {
+					child.toggleThinkingExpand();
+				} else if (child.isThinkingExpanded()) {
+					child.toggleThinkingExpand();
+				}
+			}
+		}
+
+		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
 		this.chatContainer.clear();
 		this.rebuildChatFromMessages();
 
-		// If streaming, re-add the streaming component with updated visibility and re-render
+		// If streaming, re-add with updated state
 		if (this.streamingComponent && this.streamingMessage) {
 			this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
+			if (this.thinkingExpanded) {
+				this.streamingComponent.toggleThinkingExpand();
+			}
 			this.streamingComponent.updateContent(this.streamingMessage);
 			this.chatContainer.addChild(this.streamingComponent);
 		}
 
-		this.showStatus(`Thinking blocks: ${this.hideThinkingBlock ? "hidden" : "visible"}`);
+		this.ui.requestRender();
 	}
 
 	private async openExternalEditor(): Promise<void> {

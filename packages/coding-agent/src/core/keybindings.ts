@@ -89,7 +89,7 @@ export const KEYBINDINGS = {
 	"app.tools.expand": { defaultKeys: "ctrl+o", description: "Toggle tool output" },
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
-		description: "Toggle thinking blocks",
+		description: "Cycle thinking: show → collapsed → expanded",
 	},
 	"app.session.toggleNamedFilter": {
 		defaultKeys: "ctrl+n",
