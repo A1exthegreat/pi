@@ -72,7 +72,6 @@ import { parseGitUrl } from "../../utils/git.ts";
 import { getCwdRelativePath } from "../../utils/paths.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { ensureTool } from "../../utils/tools-manager.ts";
-import { parsePlanSteps } from "../plan-mode.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { AssistantMessageComponent } from "./components/assistant-message.ts";
 import { BashExecutionComponent } from "./components/bash-execution.ts";
@@ -2471,18 +2470,6 @@ export class InteractiveMode {
 			if (text === "/resume") {
 				this.showSessionSelector();
 				this.editor.setText("");
-				return;
-			}
-			if (text === "/plan" || text.startsWith("/plan ")) {
-				this.editor.setText("");
-				const task = text === "/plan" ? "" : text.slice(6).trim();
-				await this.handlePlanCommand(task);
-				return;
-			}
-			if (text === "/task" || text.startsWith("/task ")) {
-				this.editor.setText("");
-				const task = text === "/task" ? "" : text.slice(6).trim();
-				await this.handleTaskCommand(task);
 				return;
 			}
 			if (text === "/quit") {
@@ -5191,149 +5178,5 @@ export class InteractiveMode {
 			this.ui.stop();
 			this.isInitialized = false;
 		}
-	}
-
-	private async handlePlanCommand(task: string): Promise<void> {
-		if (!task) {
-			this.showWarning("Usage: /plan <task description> - e.g., /plan refactor the agent module");
-			return;
-		}
-
-		if (this.loadingAnimation) {
-			this.loadingAnimation.stop();
-			this.loadingAnimation = undefined;
-		}
-		this.statusContainer.clear();
-
-		const planPrompt = `You are now in PLAN mode. Your task is:
-${task}
-
-First, create a clear step-by-step plan. Then wait for confirmation before executing.
-
-When you finish creating the plan, tell the user how many steps there are and ask them if they want to proceed.
-
-Important: Use the git tool to commit after each step.`;
-
-		this.editor.addToHistory?.(`/plan ${task}`);
-		await this.session.prompt(planPrompt);
-	}
-
-	private async handleTaskCommand(task: string): Promise<void> {
-		if (!task) {
-			this.showWarning("Usage: /task <task description> - e.g., /task refactor the agent module");
-			return;
-		}
-
-		if (this.loadingAnimation) {
-			this.loadingAnimation.stop();
-			this.loadingAnimation = undefined;
-		}
-		this.statusContainer.clear();
-
-		this.editor.addToHistory?.(`/task ${task}`);
-
-		// Phase 1: Generate plan
-		const taskPlanPrompt = `You are now in TASK mode. Your task is:
-${task}
-
-First, create a clear step-by-step plan. Do NOT ask for confirmation. The plan will be executed automatically.
-
-Format your response as follows (use plain text, no markdown code fences):
-
-## Plan
-
-1. **Step 1 title** - Description of what to do
-2. **Step 2 title** - Description of what to do
-...
-
-## Risks
-- Risk 1
-- Risk 2
-`;
-
-		await this.session.prompt(taskPlanPrompt);
-		await this.session.agent.waitForIdle();
-
-		const planResponse = this.getLastAssistantText();
-		const steps = parsePlanSteps(planResponse);
-
-		if (steps.length === 0) {
-			this.showWarning("Could not parse plan steps from the response. Try rephrasing your task.");
-			return;
-		}
-
-		this.showInfo(`Plan generated with ${steps.length} steps. Executing...`);
-
-		// Phase 2: Execute each step
-		const checkCommand = "npm run check";
-		const maxRetries = 2;
-
-		for (let i = 0; i < steps.length; i++) {
-			const step = steps[i];
-			const stepNum = i + 1;
-
-			this.showInfo(`Step ${stepNum}/${steps.length}: ${step}`);
-
-			let success = false;
-			let lastError = "";
-
-			for (let attempt = 0; attempt <= maxRetries; attempt++) {
-				if (attempt > 0) {
-					this.showInfo(`Retry attempt ${attempt}/${maxRetries} for step ${stepNum}...`);
-				}
-
-				const stepPrompt =
-					attempt === 0
-						? `Step ${stepNum}/${steps.length}: ${step}\n\nExecute this step. After making changes, run \`${checkCommand}\`. If it passes, stage all changes and commit with a descriptive message. If it fails, fix the issues and try again.`
-						: `Step ${stepNum}/${steps.length}: ${step}\n\nThe previous attempt failed: ${lastError}\n\nFix the issue and try again. After making changes, run \`${checkCommand}\`. If it passes, stage all changes and commit. If it fails again, fix the issues and try again.`;
-
-				await this.session.prompt(stepPrompt);
-				await this.session.agent.waitForIdle();
-
-				// Check if step resulted in error
-				const lastMsg = this.session.state.messages[this.session.state.messages.length - 1];
-				if (lastMsg?.role === "assistant") {
-					const assistantMsg = lastMsg as any;
-					if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
-						lastError = assistantMsg.errorMessage || "Unknown error";
-						this.showWarning(`Attempt ${attempt + 1} failed: ${lastError}`);
-						continue;
-					}
-				}
-
-				success = true;
-				break;
-			}
-
-			if (!success) {
-				this.showWarning(`Step ${stepNum} failed after ${maxRetries + 1} attempts. Continuing with next step.`);
-			}
-
-			this.showInfo(`Step ${stepNum} complete.`);
-		}
-
-		// Phase 3: Summary
-		const summaryPrompt = `All steps have been executed. Please provide a brief summary of what was accomplished.`;
-		await this.session.prompt(summaryPrompt);
-		await this.session.agent.waitForIdle();
-
-		this.showInfo("Task complete!");
-	}
-
-	private getLastAssistantText(): string {
-		const state = this.session.state;
-		for (let i = state.messages.length - 1; i >= 0; i--) {
-			const msg = state.messages[i];
-			if (msg.role === "assistant") {
-				return msg.content
-					.filter(
-						(c): c is { type: "text"; text: string } =>
-							c.type === "text" && Boolean((c as { text?: string }).text),
-					)
-					.map((c) => c.text)
-					.join("\n");
-			}
-		}
-		return "";
 	}
 }
