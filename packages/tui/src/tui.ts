@@ -287,6 +287,14 @@ export class TUI extends Container {
 	private fullRedrawCount = 0;
 	private stopped = false;
 
+	// Scroll offset: number of lines the viewport is shifted above the bottom of content.
+	// When 0, the viewport is anchored to show the latest content (auto-scroll).
+	// When > 0, the viewport shows older content.
+	private scrollOffset = 0;
+	// Whether the viewport should auto-track to the bottom when new content arrives.
+	// Set to false when the user manually scrolls up; reset to true when they scroll to bottom.
+	private autoScroll = true;
+
 	// Overlay stack for modal components rendered on top of base content
 	private focusOrderCounter = 0;
 	private overlayStack: OverlayStackEntry[] = [];
@@ -328,6 +336,52 @@ export class TUI extends Container {
 	 */
 	setClearOnShrink(enabled: boolean): void {
 		this.clearOnShrink = enabled;
+	}
+
+	/**
+	 * Scroll the viewport up by the given number of lines.
+	 * Sets autoScroll to false so new content won't force scroll-to-bottom.
+	 */
+	scrollUp(lines: number): void {
+		if (lines <= 0) return;
+		this.autoScroll = false;
+		this.scrollOffset += lines;
+		// Clamp: must not push content below the visible viewport
+		// The clamp will be applied in computeViewportTop during render
+		this.requestRender();
+	}
+
+	/**
+	 * Scroll the viewport down by the given number of lines.
+	 * When scrollOffset reaches 0, sets autoScroll back to true.
+	 */
+	scrollDown(lines: number): void {
+		if (lines <= 0) return;
+		this.scrollOffset = Math.max(0, this.scrollOffset - lines);
+		if (this.scrollOffset === 0) {
+			this.autoScroll = true;
+		}
+		this.requestRender();
+	}
+
+	/**
+	 * Scroll to the bottom of content (reset scroll offset).
+	 */
+	scrollToBottom(): void {
+		if (this.scrollOffset === 0 && this.autoScroll) return;
+		this.scrollOffset = 0;
+		this.autoScroll = true;
+		this.requestRender();
+	}
+
+	/** Whether the viewport is currently scrolled away from the bottom. */
+	isScrolled(): boolean {
+		return this.scrollOffset > 0;
+	}
+
+	/** Get the current scroll offset. */
+	getScrollOffset(): number {
+		return this.scrollOffset;
 	}
 
 	setFocus(component: Component | null): void {
@@ -662,6 +716,8 @@ export class TUI extends Container {
 			this.hardwareCursorRow = 0;
 			this.maxLinesRendered = 0;
 			this.previousViewportTop = 0;
+			this.scrollOffset = 0;
+			this.autoScroll = true;
 			if (this.renderTimer) {
 				clearTimeout(this.renderTimer);
 				this.renderTimer = undefined;
@@ -972,7 +1028,7 @@ export class TUI extends Container {
 			result.push("");
 		}
 
-		const viewportStart = Math.max(0, workingHeight - termHeight);
+		const viewportStart = this.computeViewportTop(workingHeight, termHeight);
 
 		// Composite each overlay
 		for (const { overlayLines, row, col, w } of rendered) {
@@ -1106,8 +1162,8 @@ export class TUI extends Container {
 	 * @returns Cursor position { row, col } or null if no marker found
 	 */
 	private extractCursorPosition(lines: string[], height: number): { row: number; col: number } | null {
-		// Only scan the bottom `height` lines (visible viewport)
-		const viewportTop = Math.max(0, lines.length - height);
+		// Only scan the visible viewport (respects scroll offset)
+		const viewportTop = this.computeViewportTop(lines.length, height);
 		for (let row = lines.length - 1; row >= viewportTop; row--) {
 			const line = lines[row];
 			const markerIndex = line.indexOf(CURSOR_MARKER);
@@ -1125,14 +1181,42 @@ export class TUI extends Container {
 		return null;
 	}
 
+	/**
+	 * Compute the viewport top position, accounting for scroll offset.
+	 * When autoScroll is true, the viewport shows the bottom of content.
+	 * When autoScroll is false, the viewport is offset by scrollOffset lines from the bottom.
+	 */
+	private computeViewportTop(totalLines: number, height: number): number {
+		const bufferLength = Math.max(height, totalLines);
+		const bottomViewportTop = Math.max(0, bufferLength - height);
+		if (this.scrollOffset > 0) {
+			return Math.max(0, bottomViewportTop - this.scrollOffset);
+		}
+		return bottomViewportTop;
+	}
+
 	private doRender(): void {
 		if (this.stopped) return;
 		const width = this.terminal.columns;
 		const height = this.terminal.rows;
 		const widthChanged = this.previousWidth !== 0 && this.previousWidth !== width;
 		const heightChanged = this.previousHeight !== 0 && this.previousHeight !== height;
+
+		// Clamp scrollOffset to valid range based on current content size.
+		// This runs before viewport computation so the offset can't exceed available content.
 		const previousBufferLength = this.previousHeight > 0 ? this.previousViewportTop + this.previousHeight : height;
-		let prevViewportTop = heightChanged ? Math.max(0, previousBufferLength - height) : this.previousViewportTop;
+		const contentLength = Math.max(this.previousLines.length, previousBufferLength);
+		const maxScrollOffset = Math.max(0, contentLength - height);
+		if (this.scrollOffset > maxScrollOffset) {
+			this.scrollOffset = maxScrollOffset;
+			if (this.scrollOffset === 0) {
+				this.autoScroll = true;
+			}
+		}
+
+		let prevViewportTop = heightChanged
+			? this.computeViewportTop(previousBufferLength, height)
+			: this.previousViewportTop;
 		let viewportTop = prevViewportTop;
 		let hardwareCursorRow = this.hardwareCursorRow;
 		const computeLineDiff = (targetRow: number): number => {
@@ -1176,8 +1260,7 @@ export class TUI extends Container {
 			} else {
 				this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
 			}
-			const bufferLength = Math.max(height, newLines.length);
-			this.previousViewportTop = Math.max(0, bufferLength - height);
+			this.previousViewportTop = this.computeViewportTop(newLines.length, height);
 			this.positionHardwareCursor(cursorPos, newLines.length);
 			this.previousLines = newLines;
 			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
@@ -1315,6 +1398,16 @@ export class TUI extends Container {
 			return;
 		}
 
+		// When auto-scroll is off (user scrolled up) and content grew, diff rendering
+		// would need to scroll the viewport to show new content. Since the user wants
+		// to keep reading older content, fall back to a full render that preserves
+		// the current scroll offset.
+		if (!this.autoScroll && appendStart) {
+			logRedraw("user scrolled up, content grew");
+			fullRender(true);
+			return;
+		}
+
 		// Render from first changed line to end
 		// Build buffer with all updates wrapped in synchronized output
 		let buffer = "\x1b[?2026h"; // Begin synchronized output
@@ -1443,7 +1536,7 @@ export class TUI extends Container {
 		this.hardwareCursorRow = finalCursorRow;
 		// Track terminal's working area (grows but doesn't shrink unless cleared)
 		this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
-		this.previousViewportTop = Math.max(prevViewportTop, finalCursorRow - height + 1);
+		this.previousViewportTop = this.computeViewportTop(newLines.length, height);
 
 		// Position hardware cursor for IME
 		this.positionHardwareCursor(cursorPos, newLines.length);
