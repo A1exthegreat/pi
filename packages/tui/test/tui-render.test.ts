@@ -666,4 +666,38 @@ describe("TUI scroll offset", () => {
 		assert.ok(tui.isScrolled(), "should still be scrolled after content growth");
 		tui.stop();
 	});
+
+	it("overlay stays at same screen position after scroll", async () => {
+		const terminal = new LoggingVirtualTerminal(40, 10);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = Array.from({ length: 30 }, (_, i) => `Content ${i}`);
+		tui.start();
+		await terminal.waitForRender();
+
+		// Show overlay at screen row 3
+		const overlay = new TestComponent();
+		overlay.lines = ["OVERLAY"];
+		tui.showOverlay(overlay, { row: 3, col: 5, width: 20, nonCapturing: true });
+		await terminal.waitForRender();
+
+		// Before scroll: viewport 20-29, overlay at screen row 3 = line 23
+		let viewport = terminal.getViewport();
+		assert.ok(viewport[3]?.includes("OVERLAY"), `Before scroll: ${viewport[3]}`);
+
+		// Scroll up: viewport shifts, overlay should stay at screen row 3
+		tui.scrollUp(8);
+		await terminal.waitForRender();
+		viewport = terminal.getViewport();
+		assert.ok(viewport[3]?.includes("OVERLAY"), `After scrollUp: ${viewport[3]}`);
+
+		// Scroll to bottom: overlay should still be at screen row 3
+		tui.scrollToBottom();
+		await terminal.waitForRender();
+		viewport = terminal.getViewport();
+		assert.ok(viewport[3]?.includes("OVERLAY"), `After scrollToBottom: ${viewport[3]}`);
+
+		tui.stop();
+	});
 });
