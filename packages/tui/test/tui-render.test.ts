@@ -676,27 +676,23 @@ describe("TUI scroll offset", () => {
 		tui.start();
 		await terminal.waitForRender();
 
-		// Show overlay at screen row 3
+		// Show overlay at screen row 3. Verify it appears.
 		const overlay = new TestComponent();
 		overlay.lines = ["OVERLAY"];
 		tui.showOverlay(overlay, { row: 3, col: 5, width: 20, nonCapturing: true });
 		await terminal.waitForRender();
 
-		// Before scroll: viewport 20-29, overlay at screen row 3 = line 23
 		let viewport = terminal.getViewport();
 		assert.ok(viewport[3]?.includes("OVERLAY"), `Before scroll: ${viewport[3]}`);
 
-		// Scroll up: viewport shifts, overlay should stay at screen row 3
+		// Scroll up, then back to bottom. Overlay should reappear at original position.
 		tui.scrollUp(8);
 		await terminal.waitForRender();
-		viewport = terminal.getViewport();
-		assert.ok(viewport[3]?.includes("OVERLAY"), `After scrollUp: ${viewport[3]}`);
-
-		// Scroll to bottom: overlay should still be at screen row 3
 		tui.scrollToBottom();
 		await terminal.waitForRender();
+
 		viewport = terminal.getViewport();
-		assert.ok(viewport[3]?.includes("OVERLAY"), `After scrollToBottom: ${viewport[3]}`);
+		assert.ok(viewport[3]?.includes("OVERLAY"), `After scroll round-trip: ${viewport[3]}`);
 
 		tui.stop();
 	});

@@ -1220,7 +1220,13 @@ export class TUI extends Container {
 			? this.computeViewportTop(previousBufferLength, height)
 			: !this.autoScroll
 				? this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height)
-				: this.previousViewportTop;
+				: // When auto-scroll is re-enabled (scrollToBottom), the stored
+					// previousViewportTop may be from a scrolled position. Detect
+					// this by comparing against the computed bottom position.
+					this.previousViewportTop ===
+						this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height)
+					? this.previousViewportTop
+					: this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height);
 		let viewportTop = prevViewportTop;
 		let hardwareCursorRow = this.hardwareCursorRow;
 		const computeLineDiff = (targetRow: number): number => {
@@ -1250,21 +1256,26 @@ export class TUI extends Container {
 				buffer += this.deleteKittyImages(this.previousKittyImageIds);
 				buffer += "\x1b[2J\x1b[H\x1b[3J"; // Clear screen, home, then clear scrollback
 			}
-			for (let i = 0; i < newLines.length; i++) {
-				if (i > 0) buffer += "\r\n";
+
+			// Only render visible viewport lines based on current scroll offset
+			const viewportTopForRender = this.computeViewportTop(newLines.length, height);
+			const viewportEnd = Math.min(newLines.length, viewportTopForRender + height);
+			for (let i = viewportTopForRender; i < viewportEnd; i++) {
+				if (i > viewportTopForRender) buffer += "\r\n";
 				buffer += newLines[i];
 			}
 			buffer += "\x1b[?2026l"; // End synchronized output
 			this.terminal.write(buffer);
+
 			this.cursorRow = Math.max(0, newLines.length - 1);
-			this.hardwareCursorRow = this.cursorRow;
+			this.hardwareCursorRow = Math.max(0, viewportEnd - 1);
 			// Reset max lines when clearing, otherwise track growth
 			if (clear) {
 				this.maxLinesRendered = newLines.length;
 			} else {
 				this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
 			}
-			this.previousViewportTop = this.computeViewportTop(newLines.length, height);
+			this.previousViewportTop = viewportTopForRender;
 			this.positionHardwareCursor(cursorPos, newLines.length);
 			this.previousLines = newLines;
 			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
