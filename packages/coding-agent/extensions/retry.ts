@@ -12,12 +12,31 @@
  * before the last user message, then resends the original prompt.
  */
 
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
 
-/** Extract text content from a user message's content field. */
-function extractUserMessageText(content: string | Array<{ type: string; text?: string }>): string {
-	if (typeof content === "string") return content;
-	return content.filter((c): c is { type: "text"; text: string } => c.type === "text").map((c) => c.text).join("");
+/** Determine whether a user message has any content worth retrying. */
+function hasRetryableContent(
+	content: string | (TextContent | ImageContent)[],
+): boolean {
+	if (typeof content === "string") return content.trim().length > 0;
+	return content.some((c) => c.type === "text" && c.text.trim().length > 0);
+}
+
+/**
+ * Walk the current branch (root-first order) in reverse to find the
+ * last user message on the active leaf path.
+ */
+function findLastUserEntry(
+	branch: SessionEntry[],
+): (SessionEntry & { type: "message"; message: { role: "user" } }) | undefined {
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const entry = branch[i];
+		if (entry.type === "message" && entry.message.role === "user") {
+			return entry as SessionEntry & { type: "message"; message: { role: "user" } };
+		}
+	}
+	return undefined;
 }
 
 export default function retryExtension(pi: ExtensionAPI) {
@@ -26,41 +45,23 @@ export default function retryExtension(pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			await ctx.waitForIdle();
 
-			// Walk the current branch from leaf to root to find the last user message
 			const branch = ctx.sessionManager.getBranch();
-			let lastUserEntry:
-				| { entry: SessionEntry & { type: "message"; message: { role: "user" } }; text: string }
-				| undefined;
+			const lastUserEntry = findLastUserEntry(branch);
 
-			for (let i = branch.length - 1; i >= 0; i--) {
-				const entry = branch[i];
-				if (entry.type === "message" && entry.message.role === "user") {
-					const text = extractUserMessageText(entry.message.content);
-					if (text) {
-						lastUserEntry = {
-							entry: entry as SessionEntry & { type: "message"; message: { role: "user" } },
-							text,
-						};
-					}
-					break;
-				}
-			}
-
-			if (!lastUserEntry) {
+			if (!lastUserEntry || !hasRetryableContent(lastUserEntry.message.content)) {
 				ctx.ui.notify("Nothing to retry — no user message found on the current branch.", "info");
 				return;
 			}
 
-			const userText = lastUserEntry.text;
+			// Preserve the full content (text + images) from the original message.
+			// sendUserMessage accepts string | (TextContent | ImageContent)[],
+			// so if the original was a content array with images, they are retained.
+			const userContent = lastUserEntry.message.content;
 
-			// Fork before the last user message, then resend it.
-			// This creates a new session file with all entries up to (but not including)
-			// the last user message, effectively removing both the user message and
-			// any subsequent assistant response from context and the UI.
-			const result = await ctx.fork(lastUserEntry.entry.id, {
+			const result = await ctx.fork(lastUserEntry.id, {
 				position: "before",
 				withSession: async (newCtx) => {
-					await newCtx.sendUserMessage(userText);
+					await newCtx.sendUserMessage(userContent);
 				},
 			});
 
