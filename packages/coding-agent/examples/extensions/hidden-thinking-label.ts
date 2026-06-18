@@ -2,19 +2,24 @@
  * Hidden Thinking Label Extension
  *
  * Demonstrates `ctx.ui.setHiddenThinkingLabel()` for customizing the label shown
- * when thinking blocks are hidden.
+ * when thinking blocks are collapsed (hidden but expandable).
  *
  * Usage:
  *   pi --extension examples/extensions/hidden-thinking-label.ts
  *
+ * Behavior:
+ *   - Ctrl+T cycles through: show → collapsed → expanded → collapsed...
+ *   - When collapsed, shows customizable [+] label
+ *   - When expanded via click or third Ctrl+T, shows full thinking content
+ *
  * Test:
  *   1. Load this extension
- *   2. Hide thinking blocks with Ctrl+T
- *   3. Ask for something that produces reasoning output
+ *   2. Press Ctrl+T once to collapse thinking (shows label)
+ *   3. Press Ctrl+T again or click [+] to expand thinking
  *   4. The collapsed thinking block label will show the custom text
  *
  * Commands:
- *   /thinking-label <text>   Set a custom hidden thinking label
+ *   /thinking-label <text>   Set a custom collapsed thinking label
  *   /thinking-label          Reset to the default label
  */
 

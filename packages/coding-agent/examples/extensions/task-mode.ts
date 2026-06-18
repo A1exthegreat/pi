@@ -13,6 +13,8 @@
  * 1. Generate a step-by-step plan from the task description
  * 2. Parse plan steps (auto-detected from numbered steps)
  * 3. Show plan in editor - user can modify steps before execution
+ *    - Add, remove, or edit numbered steps
+ *    - Use special commands: #skip N, #add, #restart N
  * 4. Execute each step automatically with check-commit loop:
  *    a. Send step prompt to LLM
  *    b. Run check command after changes
@@ -38,36 +40,146 @@ const DEFAULT_CHECK_CMD = process.env.PI_TASK_CHECK_CMD ?? "npm run check";
 const DEFAULT_MAX_RETRIES = Number(process.env.PI_TASK_MAX_RETRIES) || 2;
 
 // ============================================================================
-// Plan Parsing (replicated from core plan-mode.ts)
+// Plan Parsing with Special Commands
 // ============================================================================
 
-function parsePlanSteps(text: string): string[] {
-	const steps: string[] = [];
-	const stepRegex = /^\d+\.\s+(?:\*\*)?([^*\n]+)(?:\*\*)?(?:\s*[-–—]\s*(.+))?$/gm;
-	let match = stepRegex.exec(text);
-	while (match !== null) {
-		const title = (match[1] ?? "").trim();
-		const description = (match[2] ?? "").trim();
-		const stepText = description ? `${title}: ${description}` : title;
-		if (title) steps.push(stepText);
-		match = stepRegex.exec(text);
-	}
+interface ParsedPlan {
+	steps: string[];
+	skipSteps?: number[];
+	restartFrom?: number;
+	customInstructions?: string;
+}
 
-	if (steps.length === 0) {
-		const planSection = text.match(/##\s*Plan\s*\n([\s\S]*?)(?=\n##|$)/);
-		if (planSection) {
-			const lines = planSection[1]
-				.split("\n")
-				.map((l) => l.trim())
-				.filter((l) => l.length > 0 && !l.startsWith("#") && !l.startsWith("---"));
-			for (const line of lines) {
-				const clean = line.replace(/^[\d*.•-]+\s*/, "").trim();
-				if (clean) steps.push(clean);
+/**
+ * Parse plan steps from text, supporting:
+ * - Numbered steps: "1. Step title" or "1. Step title - Description"
+ * - Special commands in comments: #skip N, #restart N, #add, #instructions
+ * - Markdown formatting: **bold** titles
+ */
+function parsePlanSteps(text: string): ParsedPlan {
+	const steps: string[] = [];
+	const skipSteps: number[] = [];
+	let restartFrom: number | undefined;
+	let customInstructions: string | undefined;
+
+	// Process special commands in comments
+	const processLine = (line: string): string | null => {
+		const trimmed = line.trim();
+
+		// Handle comment lines
+		if (trimmed.startsWith("#")) {
+			const cmd = trimmed.slice(1).trim().toLowerCase();
+
+			// #skip N - skip step N (convert to 0-indexed)
+			const skipMatch = cmd.match(/^skip\s+(\d+)$/);
+			if (skipMatch) {
+				skipSteps.push(parseInt(skipMatch[1]!, 10) - 1);
+				return null;
+			}
+
+			// #skip N-M - skip range of steps
+			const skipRangeMatch = cmd.match(/^skip\s+(\d+)-(\d+)$/);
+			if (skipRangeMatch) {
+				const start = parseInt(skipRangeMatch[1]!, 10) - 1;
+				const end = parseInt(skipRangeMatch[2]!, 10);
+				for (let i = start; i < end; i++) {
+					skipSteps.push(i);
+				}
+				return null;
+			}
+
+			// #restart N - restart from step N
+			const restartMatch = cmd.match(/^restart\s+(\d+)$/);
+			if (restartMatch) {
+				restartFrom = parseInt(restartMatch[1]!, 10);
+				return null;
+			}
+
+			// #add <description> - add new step
+			const addMatch = cmd.match(/^add\s+(.+)/);
+			if (addMatch) {
+				return addMatch[1]!;
+			}
+
+			// #instructions <text> - custom execution instructions
+			const instrMatch = cmd.match(/^instructions\s+(.+)/i);
+			if (instrMatch) {
+				customInstructions = instrMatch[1]!;
+				return null;
+			}
+
+			// Regular comment, skip it
+			return null;
+		}
+
+		return line;
+	};
+
+	// Split into lines and process
+	const lines = text.split("\n");
+	let foundPlanSection = false;
+
+	for (const line of lines) {
+		const trimmed = line.trim();
+
+		// Detect plan section start
+		if (trimmed.match(/^##\s*Plan/i) || trimmed.match(/^Plan:\s*/i)) {
+			foundPlanSection = true;
+			continue;
+		}
+
+		// Skip empty lines and horizontal rules
+		if (!trimmed || trimmed === "---" || trimmed.match(/^##\s/)) {
+			continue;
+		}
+
+		// Process special commands or extract numbered steps
+		const processed = processLine(line);
+		if (processed === null) {
+			continue;
+		}
+
+		// Try to match numbered step
+		const stepRegex = /^(\d+)\.\s+(?:\*\*)?([^*\n]+)(?:\*\*)?(?:\s*[-–—:]\s*(.+))?$/;
+		const match = processed.match(stepRegex);
+		if (match) {
+			const title = (match[2] ?? "").trim();
+			const description = (match[3] ?? "").trim();
+			const stepText = description ? `${title}: ${description}` : title;
+			if (title) {
+				steps.push(stepText);
+			}
+		} else if (foundPlanSection || steps.length > 0) {
+			// If in plan section or already found steps, process as potential step
+			const clean = trimmed.replace(/^[\d*.•-]+\s*/, "").trim();
+			if (clean) {
+				steps.push(clean);
 			}
 		}
 	}
 
-	return steps;
+	// Fallback: parse from plan section if no numbered steps found
+	if (steps.length === 0) {
+		const planSection = text.match(/##\s*Plan\s*\n([\s\S]*?)(?=\n##|$)/i);
+		if (planSection) {
+			const planLines = planSection[1]
+				.split("\n")
+				.map((l) => l.trim())
+				.filter((l) => l.length > 0 && !l.startsWith("#") && !l.startsWith("---"));
+
+			for (const line of planLines) {
+				const processed = processLine(line);
+				if (processed === null) continue;
+
+				const clean = processed.replace(/^[\d*.•-]+\s*/, "").trim();
+				if (clean) {
+					steps.push(clean);
+				}
+			}
+		}
+	}
+
+	return { steps, skipSteps, restartFrom, customInstructions };
 }
 
 // ============================================================================
@@ -127,7 +239,9 @@ interface TaskState {
 	retryCount: number;
 	checkCommand: string;
 	maxRetries: number;
-	planText?: string; // Raw plan text for editing
+	planText?: string;
+	skipSteps?: number[];
+	customInstructions?: string;
 }
 
 // ============================================================================
@@ -144,6 +258,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 		checkCommand: DEFAULT_CHECK_CMD,
 		maxRetries: DEFAULT_MAX_RETRIES,
 		planText: undefined,
+		skipSteps: undefined,
+		customInstructions: undefined,
 	};
 
 	let generatePlanForTask = "";
@@ -165,6 +281,10 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 
 		const lines = state.steps.map((step, i) => {
 			const num = i + 1;
+			// Check if this step should be skipped
+			if (state.skipSteps?.includes(i)) {
+				return ctx.ui.theme.fg("muted", ctx.ui.theme.strikethrough(`  ${num}. ${step}`));
+			}
 			if (num < state.currentStep) {
 				return (
 					ctx.ui.theme.fg("success", "✓ ") +
@@ -189,6 +309,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			checkCommand: state.checkCommand,
 			maxRetries: state.maxRetries,
 			planText: state.planText,
+			skipSteps: state.skipSteps,
+			customInstructions: state.customInstructions,
 		});
 	}
 
@@ -199,6 +321,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 		state.currentStep = 0;
 		state.retryCount = 0;
 		state.planText = undefined;
+		state.skipSteps = undefined;
+		state.customInstructions = undefined;
 		ctx.ui.setStatus("task-mode", undefined);
 		ctx.ui.setWidget("task-progress", undefined);
 		persistState();
@@ -234,10 +358,13 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			state.retryCount = 0;
 			state.checkCommand = DEFAULT_CHECK_CMD;
 			state.maxRetries = DEFAULT_MAX_RETRIES;
+			state.planText = undefined;
+			state.skipSteps = undefined;
+			state.customInstructions = undefined;
 			persistState();
 			updateStatus(ctx);
 
-			// Phase 1: Generate plan
+			// Generate plan
 			generatePlanForTask = state.task;
 			pi.sendUserMessage(`${TASK_PLAN_PROMPT}\n\nTask: ${state.task}\n\nCreate a plan with numbered steps.`, {
 				deliverAs: "followUp",
@@ -269,7 +396,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			if (!lastAssistant) return;
 
 			const text = getTextContent(lastAssistant);
-			state.steps = parsePlanSteps(text);
+			const parsed = parsePlanSteps(text);
+			state.steps = parsed.steps;
 
 			if (state.steps.length === 0) {
 				pi.sendMessage(
@@ -287,22 +415,40 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			// Store raw plan text for editing
 			state.planText = text;
 
-			// Format plan for editor (show steps in edit-friendly format)
+			// Format plan for editor with special commands
 			const planForEditor = state.steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
-			const header = `Task: ${state.task}\n\nEdit the plan below. You can:\n- Add, remove, or modify steps\n- Then press Enter to execute, or Escape to cancel\n\n## Plan\n`;
+			const header = `# Task: ${state.task}
+#
+# Edit the plan below. You can:
+#   - Add new steps by inserting numbered lines
+#   - Remove steps by deleting lines
+#   - Modify steps by editing their text
+#   - Use special commands (see below)
+#
+# Special commands (add as comment lines starting with #):
+#   #add <description>    - Add a new step
+#   #skip 3               - Skip step 3 during execution
+#   #skip 2-4             - Skip steps 2 through 4
+#   #restart 3            - Start execution from step 3
+#   #instructions <text>  - Custom instructions for execution
+#
+# Press Enter to execute, or Escape to cancel.
+#
+## Plan
+`;
 
 			const editedPlan = await ctx.ui.editor(`${header}${planForEditor}`);
 
-			// User cancelled (pressed Escape)
+			// User cancelled
 			if (editedPlan === undefined) {
 				stopTask(ctx, "cancelled");
 				return;
 			}
 
 			// Parse the edited plan
-			const editedSteps = parsePlanSteps(editedPlan);
+			const editedParsed = parsePlanSteps(editedPlan);
 
-			if (editedSteps.length === 0) {
+			if (editedParsed.steps.length === 0) {
 				pi.sendMessage(
 					{
 						customType: "task-error",
@@ -315,25 +461,66 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 				return;
 			}
 
-			// Apply edited steps
-			state.steps = editedSteps;
+			// Apply edited steps and special commands
+			state.steps = editedParsed.steps;
 			state.planText = editedPlan;
-			persistState();
-			updateStatus(ctx);
-			ctx.ui.notify(`Plan updated: ${state.steps.length} steps`, "info");
+			state.skipSteps = editedParsed.skipSteps?.length ? editedParsed.skipSteps : undefined;
+			state.customInstructions = editedParsed.customInstructions;
 
-			// Start execution
-			generatePlanForTask = "";
-			state.currentStep = 1;
+			// Show summary of changes
+			const skippedCount = editedParsed.skipSteps?.length ?? 0;
+			const hasRestart = editedParsed.restartFrom !== undefined;
+
+			let changeSummary = `Plan with ${state.steps.length} steps`;
+			if (skippedCount > 0) {
+				changeSummary += `, ${skippedCount} will be skipped`;
+			}
+			if (hasRestart) {
+				changeSummary += `, starting from step ${editedParsed.restartFrom}`;
+			}
+
 			persistState();
 			updateStatus(ctx);
+			ctx.ui.notify(changeSummary, "info");
+
+			// Determine starting step
+			const startStep = editedParsed.restartFrom ?? 1;
+			state.currentStep = startStep;
+
+			// Skip any steps that should be skipped before the start
+			if (state.skipSteps) {
+				while (state.currentStep <= state.steps.length && state.skipSteps.includes(state.currentStep - 1)) {
+					state.currentStep++;
+				}
+			}
+
+			persistState();
+			updateStatus(ctx);
+
+			// Check if all non-skipped steps are to be skipped
+			if (state.currentStep > state.steps.length) {
+				pi.sendMessage(
+					{
+						customType: "task-error",
+						content: "All steps are marked to be skipped. Task cannot proceed.",
+						display: true,
+					},
+					{ triggerTurn: false },
+				);
+				stopTask(ctx, "cancelled: all steps skipped");
+				return;
+			}
 
 			// Send first step
-			const step = state.steps[0];
-			pi.sendUserMessage(
-				`Step 1/${state.steps.length}: ${step}\n\n${TASK_EXECUTE_PROMPT}\n\nCheck command: ${state.checkCommand}`,
-				{ deliverAs: "followUp" },
-			);
+			generatePlanForTask = "";
+			const step = state.steps[state.currentStep - 1];
+			let stepPrompt = `Step ${state.currentStep}/${state.steps.length}: ${step}\n\n${TASK_EXECUTE_PROMPT}`;
+			if (state.customInstructions) {
+				stepPrompt += `\n\nAdditional instructions: ${state.customInstructions}`;
+			}
+			stepPrompt += `\n\nCheck command: ${state.checkCommand}`;
+
+			pi.sendUserMessage(stepPrompt, { deliverAs: "followUp" });
 			return;
 		}
 
@@ -385,6 +572,13 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 
 			state.retryCount = 0;
 			state.currentStep++;
+
+			// Skip any steps that should be skipped
+			while (state.currentStep <= state.steps.length && state.skipSteps?.includes(state.currentStep - 1)) {
+				ctx.ui.notify(`Skipping step ${state.currentStep}: ${state.steps[state.currentStep - 1]}`, "info");
+				state.currentStep++;
+			}
+
 			persistState();
 			updateStatus(ctx);
 
@@ -412,10 +606,13 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 
 			// Send next step
 			const nextStep = state.steps[state.currentStep - 1];
-			pi.sendUserMessage(
-				`Step ${state.currentStep}/${state.steps.length}: ${nextStep}\n\n${TASK_EXECUTE_PROMPT}\n\nCheck command: ${state.checkCommand}`,
-				{ deliverAs: "followUp" },
-			);
+			let stepPrompt = `Step ${state.currentStep}/${state.steps.length}: ${nextStep}\n\n${TASK_EXECUTE_PROMPT}`;
+			if (state.customInstructions) {
+				stepPrompt += `\n\nAdditional instructions: ${state.customInstructions}`;
+			}
+			stepPrompt += `\n\nCheck command: ${state.checkCommand}`;
+
+			pi.sendUserMessage(stepPrompt, { deliverAs: "followUp" });
 		}
 	});
 
