@@ -412,6 +412,9 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 				return;
 			}
 
+			// Store original steps for diff comparison
+			const originalSteps = [...state.steps];
+
 			// Store raw plan text for editing
 			state.planText = text;
 
@@ -467,21 +470,74 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			state.skipSteps = editedParsed.skipSteps?.length ? editedParsed.skipSteps : undefined;
 			state.customInstructions = editedParsed.customInstructions;
 
-			// Show summary of changes
-			const skippedCount = editedParsed.skipSteps?.length ?? 0;
-			const hasRestart = editedParsed.restartFrom !== undefined;
+			// Compute diff between original and edited plans for preview
+			const added: string[] = [];
+			const removed: string[] = [];
+			const modified: { from: string; to: string }[] = [];
 
-			let changeSummary = `Plan with ${state.steps.length} steps`;
-			if (skippedCount > 0) {
-				changeSummary += `, ${skippedCount} will be skipped`;
+			// Check for removed and modified steps
+			for (let i = 0; i < originalSteps.length; i++) {
+				const orig = originalSteps[i]!;
+				if (editedParsed.steps[i] === undefined) {
+					removed.push(orig);
+				} else if (editedParsed.steps[i] !== orig) {
+					modified.push({ from: orig, to: editedParsed.steps[i]! });
+				}
 			}
-			if (hasRestart) {
-				changeSummary += `, starting from step ${editedParsed.restartFrom}`;
+
+			// Check for added steps
+			for (let i = originalSteps.length; i < editedParsed.steps.length; i++) {
+				added.push(editedParsed.steps[i]!);
 			}
+
+			// Build preview message
+			let previewText = `**Plan Changes Preview**\n\n`;
+			if (added.length > 0) {
+				previewText += `**Added (${added.length}):**\n`;
+				for (const step of added) {
+					previewText += `- ${step}\n`;
+				}
+				previewText += `\n`;
+			}
+			if (removed.length > 0) {
+				previewText += `**Removed (${removed.length}):**\n`;
+				for (const step of removed) {
+					previewText += `- ~~${step}~~\n`;
+				}
+				previewText += `\n`;
+			}
+			if (modified.length > 0) {
+				previewText += `**Modified (${modified.length}):**\n`;
+				for (const { from, to } of modified) {
+					previewText += `- ~~${from}~~\n  → ${to}\n`;
+				}
+				previewText += `\n`;
+			}
+			if (editedParsed.skipSteps?.length) {
+				previewText += `**Skip:** steps ${editedParsed.skipSteps.map((i) => i + 1).join(", ")}\n`;
+			}
+			if (editedParsed.restartFrom) {
+				previewText += `**Start from:** step ${editedParsed.restartFrom}\n`;
+			}
+			if (editedParsed.customInstructions) {
+				previewText += `**Instructions:** ${editedParsed.customInstructions}\n`;
+			}
+
+			const totalSteps = editedParsed.steps.length - (editedParsed.skipSteps?.length ?? 0);
+			previewText += `\n**Total:** ${totalSteps} step${totalSteps !== 1 ? "s" : ""} to execute`;
+
+			pi.sendMessage(
+				{
+					customType: "task-plan-preview",
+					content: previewText,
+					display: true,
+				},
+				{ triggerTurn: false },
+			);
 
 			persistState();
 			updateStatus(ctx);
-			ctx.ui.notify(changeSummary, "info");
+			ctx.ui.notify(`Plan: ${state.steps.length} steps`, "info");
 
 			// Determine starting step
 			const startStep = editedParsed.restartFrom ?? 1;
