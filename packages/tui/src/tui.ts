@@ -283,7 +283,8 @@ export class TUI extends Container {
 	private showHardwareCursor = process.env.PI_HARDWARE_CURSOR === "1";
 	private clearOnShrink = process.env.PI_CLEAR_ON_SHRINK === "1"; // Clear empty rows when content shrinks (default: off)
 	private maxLinesRendered = 0; // Track terminal's working area (max lines ever rendered)
-	private previousViewportTop = 0; // Track previous viewport top for resize-aware cursor moves
+	private previousViewportTop = 0;
+	private lastRenderedScrollOffset = 0;
 	private fullRedrawCount = 0;
 	private stopped = false;
 
@@ -716,6 +717,7 @@ export class TUI extends Container {
 			this.hardwareCursorRow = 0;
 			this.maxLinesRendered = 0;
 			this.previousViewportTop = 0;
+			this.lastRenderedScrollOffset = 0;
 			this.scrollOffset = 0;
 			this.autoScroll = true;
 			if (this.renderTimer) {
@@ -1216,7 +1218,9 @@ export class TUI extends Container {
 
 		let prevViewportTop = heightChanged
 			? this.computeViewportTop(previousBufferLength, height)
-			: this.previousViewportTop;
+			: !this.autoScroll
+				? this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height)
+				: this.previousViewportTop;
 		let viewportTop = prevViewportTop;
 		let hardwareCursorRow = this.hardwareCursorRow;
 		const computeLineDiff = (targetRow: number): number => {
@@ -1265,6 +1269,7 @@ export class TUI extends Container {
 			this.previousLines = newLines;
 			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
 			this.previousWidth = width;
+			this.lastRenderedScrollOffset = this.scrollOffset;
 			this.previousHeight = height;
 		};
 
@@ -1337,8 +1342,14 @@ export class TUI extends Container {
 
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
+			if (this.scrollOffset !== this.lastRenderedScrollOffset) {
+				logRedraw("viewport shifted (scroll), no content changes");
+				fullRender(true);
+				return;
+			}
 			this.positionHardwareCursor(cursorPos, newLines.length);
 			this.previousViewportTop = prevViewportTop;
+			this.lastRenderedScrollOffset = this.scrollOffset;
 			this.previousHeight = height;
 			return;
 		}
@@ -1537,6 +1548,7 @@ export class TUI extends Container {
 		// Track terminal's working area (grows but doesn't shrink unless cleared)
 		this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
 		this.previousViewportTop = this.computeViewportTop(newLines.length, height);
+		this.lastRenderedScrollOffset = this.scrollOffset;
 
 		// Position hardware cursor for IME
 		this.positionHardwareCursor(cursorPos, newLines.length);

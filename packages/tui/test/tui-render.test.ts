@@ -589,3 +589,82 @@ describe("TUI differential rendering", () => {
 		tui.stop();
 	});
 });
+
+describe("TUI scroll offset", () => {
+	it("scrollUp shifts viewport", async () => {
+		const terminal = new LoggingVirtualTerminal(30, 6);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = Array.from({ length: 15 }, (_, i) => "Line " + i);
+		tui.start();
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport()[0]?.includes("Line 9"));
+		tui.scrollUp(3);
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport()[0]?.includes("Line 6"));
+		assert.ok(terminal.getViewport()[5]?.includes("Line 11"));
+		tui.stop();
+	});
+	it("scrollToBottom resets state", async () => {
+		const terminal = new LoggingVirtualTerminal(30, 6);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = Array.from({ length: 15 }, (_, i) => "Line " + i);
+		tui.start();
+		await terminal.waitForRender();
+		tui.scrollUp(5);
+		await terminal.waitForRender();
+		tui.scrollToBottom();
+		await terminal.waitForRender();
+		assert.ok(!tui.isScrolled());
+		tui.stop();
+	});
+	it("scrollDown reduces offset", async () => {
+		const terminal = new LoggingVirtualTerminal(30, 6);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = Array.from({ length: 15 }, (_, i) => "Line " + i);
+		tui.start();
+		await terminal.waitForRender();
+		tui.scrollUp(5);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.getScrollOffset(), 5);
+		tui.scrollDown(2);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.getScrollOffset(), 3);
+		tui.stop();
+	});
+	it("overflow clamped", async () => {
+		const terminal = new LoggingVirtualTerminal(30, 6);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = ["A", "B", "C", "D"];
+		tui.start();
+		await terminal.waitForRender();
+		tui.scrollUp(10);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.getScrollOffset(), 0);
+		tui.stop();
+	});
+	it("content growth maintains scroll", async () => {
+		const terminal = new LoggingVirtualTerminal(30, 8);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = Array.from({ length: 20 }, (_, i) => "Line " + i);
+		tui.start();
+		await terminal.waitForRender();
+		tui.scrollUp(5);
+		await terminal.waitForRender();
+		assert.ok(tui.isScrolled());
+		comp.lines = Array.from({ length: 25 }, (_, i) => "Line " + i);
+		tui.requestRender();
+		await terminal.waitForRender();
+		assert.ok(tui.isScrolled(), "should still be scrolled after content growth");
+		tui.stop();
+	});
+});
