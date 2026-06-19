@@ -1485,7 +1485,10 @@ export class InteractiveMode {
 		await this.bindCurrentSessionExtensions();
 		this.subscribeToAgent();
 		await this.updateAvailableProviderCount();
-		this.updateEditorBorderColor();
+		// updateEditorBorderColor is deferred to renderCurrentSessionState
+		// which calls renderInitialMessages → renderSessionContext with
+		// updateFooter:true, avoiding an intermediate non-force render with
+		// an empty chat container.
 		this.updateTerminalTitle();
 	}
 
