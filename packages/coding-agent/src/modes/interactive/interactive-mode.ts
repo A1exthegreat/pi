@@ -3563,26 +3563,16 @@ export class InteractiveMode {
 			this.showStatus("Thinking: expanded (Ctrl+T to collapse)");
 		}
 
-		// Update all existing assistant message components in-place (no rebuild)
+		// Update existing components atomically (single updateContent call per component)
 		for (const child of this.chatContainer.children) {
 			if (child instanceof AssistantMessageComponent) {
-				child.setHideThinkingBlock(this.hideThinkingBlock);
-				if (this.thinkingExpanded && !child.isThinkingExpanded()) {
-					child.toggleThinkingExpand();
-				} else if (!this.thinkingExpanded && child.isThinkingExpanded()) {
-					child.toggleThinkingExpand();
-				}
+				child.setThinkingState(this.hideThinkingBlock, this.thinkingExpanded);
 			}
 		}
 
-		// Update streaming component
-		if (this.streamingComponent && this.streamingMessage) {
-			this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
-			if (this.thinkingExpanded && !this.streamingComponent.isThinkingExpanded()) {
-				this.streamingComponent.toggleThinkingExpand();
-			} else if (!this.thinkingExpanded && this.streamingComponent.isThinkingExpanded()) {
-				this.streamingComponent.toggleThinkingExpand();
-			}
+		// Update streaming component atomically
+		if (this.streamingComponent) {
+			this.streamingComponent.setThinkingState(this.hideThinkingBlock, this.thinkingExpanded);
 		}
 
 		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);

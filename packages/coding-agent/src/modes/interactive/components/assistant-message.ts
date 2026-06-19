@@ -63,6 +63,17 @@ export class AssistantMessageComponent extends Container {
 	}
 
 	/**
+	 * Set both hide and expand state atomically, triggering a single content update.
+	 */
+	setThinkingState(hide: boolean, expanded: boolean): void {
+		this.hideThinkingBlock = hide;
+		this.thinkingExpanded = expanded;
+		if (this.lastMessage) {
+			this.updateContent(this.lastMessage);
+		}
+	}
+
+	/**
 	 * Toggle between collapsed and expanded thinking display.
 	 * When hideThinkingBlock is false (show thinking): collapses to hidden label.
 	 * When hideThinkingBlock is true (hide thinking) and collapsed: expands to show content.
