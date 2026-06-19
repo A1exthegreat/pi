@@ -226,7 +226,7 @@ Do NOT execute the plan. Only describe the steps.`;
 
 const TASK_EXECUTE_PROMPT = `Execute this step autonomously. After making changes, run the check command to verify correctness.
 If the check passes, stage all changes and commit with a descriptive message.
-If the check fails, fix the issues and re-run the check until it passes.
+If the check fails, fix the issues and re-run the check. If it still fails after 3 attempts, report the error and move on.
 Do NOT ask for confirmation. Just proceed and report what you did.`;
 
 // ============================================================================
@@ -266,6 +266,12 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 
 	let generatePlanForTask = "";
 
+	// Guards against re-entrant agent_end and rapid UI updates
+	let processingAgentEnd = false;
+	let persistTimer: ReturnType<typeof setTimeout> | undefined;
+	let turnCount = 0;
+	const MAX_TURNS_PER_STEP = 10;
+
 	// =========================================================================
 	// UI Helpers
 	// =========================================================================
@@ -302,18 +308,22 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 	}
 
 	function persistState(): void {
-		pi.appendEntry("task-mode-state", {
-			running: state.running,
-			task: state.task,
-			steps: state.steps,
-			currentStep: state.currentStep,
-			retryCount: state.retryCount,
-			checkCommand: state.checkCommand,
-			maxRetries: state.maxRetries,
-			planText: state.planText,
-			skipSteps: state.skipSteps,
-			customInstructions: state.customInstructions,
-		});
+		if (persistTimer) clearTimeout(persistTimer);
+		persistTimer = setTimeout(() => {
+			persistTimer = undefined;
+			pi.appendEntry("task-mode-state", {
+				running: state.running,
+				task: state.task,
+				steps: state.steps,
+				currentStep: state.currentStep,
+				retryCount: state.retryCount,
+				checkCommand: state.checkCommand,
+				maxRetries: state.maxRetries,
+				planText: state.planText,
+				skipSteps: state.skipSteps,
+				customInstructions: state.customInstructions,
+			});
+		}, 300);
 	}
 
 	function stopTask(ctx: ExtensionContext, reason: string): void {
@@ -327,7 +337,21 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 		state.customInstructions = undefined;
 		ctx.ui.setStatus("task-mode", undefined);
 		ctx.ui.setWidget("task-progress", undefined);
-		persistState();
+		// Flush final cleared state immediately
+		if (persistTimer) clearTimeout(persistTimer);
+		persistTimer = undefined;
+		pi.appendEntry("task-mode-state", {
+			running: false,
+			task: "",
+			steps: [],
+			currentStep: 0,
+			retryCount: 0,
+			checkCommand: "",
+			maxRetries: 0,
+			planText: undefined,
+			skipSteps: undefined,
+			customInstructions: undefined,
+		});
 		ctx.ui.notify(`Task ${reason}`, "info");
 	}
 
@@ -363,6 +387,7 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			state.planText = undefined;
 			state.skipSteps = undefined;
 			state.customInstructions = undefined;
+			turnCount = 0;
 			persistState();
 			updateStatus(ctx);
 
@@ -386,43 +411,72 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 	});
 
 	// =========================================================================
+	// turn_end: Count turns per step, abort if excessive (prevents tool loops)
+	// =========================================================================
+
+	pi.on("turn_end", (_event, ctx) => {
+		if (!state.running) return;
+		turnCount++;
+		// Planning phase: abort early to prevent tool loops before editor opens
+		const limit = state.currentStep === 0 ? 3 : MAX_TURNS_PER_STEP;
+		if (turnCount > limit) {
+			const label = state.currentStep === 0 ? "planning" : `step ${state.currentStep}`;
+			ctx.ui.notify(`${label}: exceeded ${limit} turns, aborting`, "warning");
+			ctx.abort();
+		}
+	});
+
+	// =========================================================================
 	// agent_end: Parse plan and start execution
 	// =========================================================================
 
 	pi.on("agent_end", async (event, ctx) => {
 		if (!state.running) return;
+		if (processingAgentEnd) return;
+		processingAgentEnd = true;
+		try {
+			// Phase 1: After plan generation, show plan editor
+			if (generatePlanForTask && state.steps.length === 0) {
+				const lastAssistant = [...event.messages].reverse().find(isAssistantMessage);
+				if (!lastAssistant) {
+					pi.sendMessage(
+						{
+							customType: "task-error",
+							content: "Planning was interrupted — no plan received from the model. Please try again.",
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+					stopTask(ctx, "failed: no plan response");
+					return;
+				}
 
-		// Phase 1: After plan generation, show plan editor
-		if (generatePlanForTask && state.steps.length === 0) {
-			const lastAssistant = [...event.messages].reverse().find(isAssistantMessage);
-			if (!lastAssistant) return;
+				const text = getTextContent(lastAssistant);
+				const parsed = parsePlanSteps(text);
+				state.steps = parsed.steps;
 
-			const text = getTextContent(lastAssistant);
-			const parsed = parsePlanSteps(text);
-			state.steps = parsed.steps;
+				if (state.steps.length === 0) {
+					pi.sendMessage(
+						{
+							customType: "task-error",
+							content: "Could not parse plan steps. Please create a plan with numbered steps.",
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+					stopTask(ctx, "failed: no plan steps parsed");
+					return;
+				}
 
-			if (state.steps.length === 0) {
-				pi.sendMessage(
-					{
-						customType: "task-error",
-						content: "Could not parse plan steps. Please create a plan with numbered steps.",
-						display: true,
-					},
-					{ triggerTurn: false },
-				);
-				stopTask(ctx, "failed: no plan steps parsed");
-				return;
-			}
+				// Store original steps for diff comparison
+				const originalSteps = [...state.steps];
 
-			// Store original steps for diff comparison
-			const originalSteps = [...state.steps];
+				// Store raw plan text for editing
+				state.planText = text;
 
-			// Store raw plan text for editing
-			state.planText = text;
-
-			// Format plan for editor with special commands
-			const planForEditor = state.steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
-			const header = `# Task: ${state.task}
+				// Format plan for editor with special commands
+				const planForEditor = state.steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
+				const header = `# Task: ${state.task}
 #
 # Edit the plan below. You can:
 #   - Add new steps by inserting numbered lines
@@ -442,234 +496,239 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 ## Plan
 `;
 
-			const editedPlan = await ctx.ui.editor(`${header}${planForEditor}`);
+				const editedPlan = await ctx.ui.editor(`${header}${planForEditor}`);
 
-			// User cancelled
-			if (editedPlan === undefined) {
-				stopTask(ctx, "cancelled");
-				return;
-			}
-
-			// Parse the edited plan
-			const editedParsed = parsePlanSteps(editedPlan);
-
-			if (editedParsed.steps.length === 0) {
-				pi.sendMessage(
-					{
-						customType: "task-error",
-						content: "Could not parse any steps from your edited plan. Please use numbered steps.",
-						display: true,
-					},
-					{ triggerTurn: false },
-				);
-				stopTask(ctx, "failed: no plan steps after edit");
-				return;
-			}
-
-			// Apply edited steps and special commands
-			state.steps = editedParsed.steps;
-			state.planText = editedPlan;
-			state.skipSteps = editedParsed.skipSteps?.length ? editedParsed.skipSteps : undefined;
-			state.customInstructions = editedParsed.customInstructions;
-
-			// Compute diff between original and edited plans for preview
-			const added: string[] = [];
-			const removed: string[] = [];
-			const modified: { from: string; to: string }[] = [];
-
-			// Check for removed and modified steps
-			for (let i = 0; i < originalSteps.length; i++) {
-				const orig = originalSteps[i]!;
-				if (editedParsed.steps[i] === undefined) {
-					removed.push(orig);
-				} else if (editedParsed.steps[i] !== orig) {
-					modified.push({ from: orig, to: editedParsed.steps[i]! });
-				}
-			}
-
-			// Check for added steps
-			for (let i = originalSteps.length; i < editedParsed.steps.length; i++) {
-				added.push(editedParsed.steps[i]!);
-			}
-
-			// Build preview message
-			let previewText = `**Plan Changes Preview**\n\n`;
-			if (added.length > 0) {
-				previewText += `**Added (${added.length}):**\n`;
-				for (const step of added) {
-					previewText += `- ${step}\n`;
-				}
-				previewText += `\n`;
-			}
-			if (removed.length > 0) {
-				previewText += `**Removed (${removed.length}):**\n`;
-				for (const step of removed) {
-					previewText += `- ~~${step}~~\n`;
-				}
-				previewText += `\n`;
-			}
-			if (modified.length > 0) {
-				previewText += `**Modified (${modified.length}):**\n`;
-				for (const { from, to } of modified) {
-					previewText += `- ~~${from}~~\n  → ${to}\n`;
-				}
-				previewText += `\n`;
-			}
-			if (editedParsed.skipSteps?.length) {
-				previewText += `**Skip:** steps ${editedParsed.skipSteps.map((i) => i + 1).join(", ")}\n`;
-			}
-			if (editedParsed.restartFrom) {
-				previewText += `**Start from:** step ${editedParsed.restartFrom}\n`;
-			}
-			if (editedParsed.customInstructions) {
-				previewText += `**Instructions:** ${editedParsed.customInstructions}\n`;
-			}
-
-			const totalSteps = editedParsed.steps.length - (editedParsed.skipSteps?.length ?? 0);
-			previewText += `\n**Total:** ${totalSteps} step${totalSteps !== 1 ? "s" : ""} to execute`;
-
-			pi.sendMessage(
-				{
-					customType: "task-plan-preview",
-					content: previewText,
-					display: true,
-				},
-				{ triggerTurn: false },
-			);
-
-			ctx.ui.notify(`Plan: ${state.steps.length} steps`, "info");
-
-			// Determine starting step
-			const startStep = editedParsed.restartFrom ?? 1;
-			state.currentStep = startStep;
-
-			// Skip any steps that should be skipped before the start
-			if (state.skipSteps) {
-				while (state.currentStep <= state.steps.length && state.skipSteps.includes(state.currentStep - 1)) {
-					state.currentStep++;
-				}
-			}
-
-			persistState();
-			updateStatus(ctx);
-
-			// Check if all non-skipped steps are to be skipped
-			if (state.currentStep > state.steps.length) {
-				pi.sendMessage(
-					{
-						customType: "task-error",
-						content: "All steps are marked to be skipped. Task cannot proceed.",
-						display: true,
-					},
-					{ triggerTurn: false },
-				);
-				stopTask(ctx, "cancelled: all steps skipped");
-				return;
-			}
-
-			// Send first step
-			generatePlanForTask = "";
-			const step = state.steps[state.currentStep - 1];
-			let stepPrompt = `Step ${state.currentStep}/${state.steps.length}: ${step}\n\n${TASK_EXECUTE_PROMPT}`;
-			if (state.customInstructions) {
-				stepPrompt += `\n\nAdditional instructions: ${state.customInstructions}`;
-			}
-			stepPrompt += `\n\nCheck command: ${state.checkCommand}`;
-
-			pi.sendUserMessage(stepPrompt, { deliverAs: "followUp" });
-			return;
-		}
-
-		// Phase 2: After step execution
-		if (state.currentStep > 0 && state.currentStep <= state.steps.length) {
-			const lastMsg = event.messages[event.messages.length - 1];
-			const stepFailed =
-				lastMsg &&
-				lastMsg.role === "assistant" &&
-				"stopReason" in lastMsg &&
-				(lastMsg.stopReason === "error" || lastMsg.stopReason === "aborted");
-
-			if (stepFailed) {
-				state.retryCount++;
-				if (state.retryCount <= state.maxRetries) {
-					// Retry the current step
-					const step = state.steps[state.currentStep - 1];
-					pi.sendUserMessage(
-						`The previous attempt failed. Retry ${state.retryCount}/${state.maxRetries}.\n\nStep ${state.currentStep}/${state.steps.length}: ${step}\n\n${TASK_EXECUTE_PROMPT}\n\nCheck command: ${state.checkCommand}`,
-						{ deliverAs: "followUp" },
-					);
-					persistState();
+				// User cancelled
+				if (editedPlan === undefined) {
+					stopTask(ctx, "cancelled");
 					return;
 				}
 
-				// Max retries exceeded
-				pi.sendMessage(
-					{
-						customType: "task-step-failed",
-						content: `Step ${state.currentStep} failed after ${state.maxRetries + 1} attempts. Skipping...`,
-						display: true,
-					},
-					{ triggerTurn: false },
-				);
-			} else {
-				// Auto-commit after successful step
-				const { code } = await pi.exec("git", ["rev-parse", "--git-dir"]);
-				if (code === 0) {
-					const { stdout: status } = await pi.exec("git", ["status", "--porcelain"]);
-					if (status.trim().length > 0) {
-						await pi.exec("git", ["add", "-A"]);
-						const step = state.steps[state.currentStep - 1];
-						const commitMsg = `feat: ${step.slice(0, 60)}${step.length > 60 ? "..." : ""}`;
-						await pi.exec("git", ["commit", "-m", commitMsg]);
-						ctx.ui.notify(`Committed: step ${state.currentStep}`, "info");
+				// Parse the edited plan
+				const editedParsed = parsePlanSteps(editedPlan);
+
+				if (editedParsed.steps.length === 0) {
+					pi.sendMessage(
+						{
+							customType: "task-error",
+							content: "Could not parse any steps from your edited plan. Please use numbered steps.",
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+					stopTask(ctx, "failed: no plan steps after edit");
+					return;
+				}
+
+				// Apply edited steps and special commands
+				state.steps = editedParsed.steps;
+				state.planText = editedPlan;
+				state.skipSteps = editedParsed.skipSteps?.length ? editedParsed.skipSteps : undefined;
+				state.customInstructions = editedParsed.customInstructions;
+
+				// Compute diff between original and edited plans for preview
+				const added: string[] = [];
+				const removed: string[] = [];
+				const modified: { from: string; to: string }[] = [];
+
+				// Check for removed and modified steps
+				for (let i = 0; i < originalSteps.length; i++) {
+					const orig = originalSteps[i]!;
+					if (editedParsed.steps[i] === undefined) {
+						removed.push(orig);
+					} else if (editedParsed.steps[i] !== orig) {
+						modified.push({ from: orig, to: editedParsed.steps[i]! });
 					}
 				}
-			}
 
-			state.retryCount = 0;
-			state.currentStep++;
+				// Check for added steps
+				for (let i = originalSteps.length; i < editedParsed.steps.length; i++) {
+					added.push(editedParsed.steps[i]!);
+				}
 
-			// Skip any steps that should be skipped
-			while (state.currentStep <= state.steps.length && state.skipSteps?.includes(state.currentStep - 1)) {
-				ctx.ui.notify(`Skipping step ${state.currentStep}: ${state.steps[state.currentStep - 1]}`, "info");
-				state.currentStep++;
-			}
+				// Build preview message
+				let previewText = `**Plan Changes Preview**\n\n`;
+				if (added.length > 0) {
+					previewText += `**Added (${added.length}):**\n`;
+					for (const step of added) {
+						previewText += `- ${step}\n`;
+					}
+					previewText += `\n`;
+				}
+				if (removed.length > 0) {
+					previewText += `**Removed (${removed.length}):**\n`;
+					for (const step of removed) {
+						previewText += `- ~~${step}~~\n`;
+					}
+					previewText += `\n`;
+				}
+				if (modified.length > 0) {
+					previewText += `**Modified (${modified.length}):**\n`;
+					for (const { from, to } of modified) {
+						previewText += `- ~~${from}~~\n  → ${to}\n`;
+					}
+					previewText += `\n`;
+				}
+				if (editedParsed.skipSteps?.length) {
+					previewText += `**Skip:** steps ${editedParsed.skipSteps.map((i) => i + 1).join(", ")}\n`;
+				}
+				if (editedParsed.restartFrom) {
+					previewText += `**Start from:** step ${editedParsed.restartFrom}\n`;
+				}
+				if (editedParsed.customInstructions) {
+					previewText += `**Instructions:** ${editedParsed.customInstructions}\n`;
+				}
 
-			persistState();
+				const totalSteps = editedParsed.steps.length - (editedParsed.skipSteps?.length ?? 0);
+				previewText += `\n**Total:** ${totalSteps} step${totalSteps !== 1 ? "s" : ""} to execute`;
 
-			// Check if all steps complete
-			if (state.currentStep > state.steps.length) {
-				// All done
-				const completedList = state.steps.map((s, i) => `  ✓ ${i + 1}. ${s}`).join("\n");
 				pi.sendMessage(
 					{
-						customType: "task-complete",
-						content: `**Task Complete!** ✓\n\n${completedList}`,
+						customType: "task-plan-preview",
+						content: previewText,
 						display: true,
 					},
 					{ triggerTurn: false },
 				);
 
-				// Generate summary
-				pi.sendUserMessage("Please provide a summary of what was accomplished in this task.", {
-					deliverAs: "followUp",
-				});
+				ctx.ui.notify(`Plan: ${state.steps.length} steps`, "info");
 
-				stopTask(ctx, "complete");
+				// Determine starting step
+				const startStep = editedParsed.restartFrom ?? 1;
+				state.currentStep = startStep;
+
+				// Skip any steps that should be skipped before the start
+				if (state.skipSteps) {
+					while (state.currentStep <= state.steps.length && state.skipSteps.includes(state.currentStep - 1)) {
+						state.currentStep++;
+					}
+				}
+
+				persistState();
+				updateStatus(ctx);
+
+				// Check if all non-skipped steps are to be skipped
+				if (state.currentStep > state.steps.length) {
+					pi.sendMessage(
+						{
+							customType: "task-error",
+							content: "All steps are marked to be skipped. Task cannot proceed.",
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+					stopTask(ctx, "cancelled: all steps skipped");
+					return;
+				}
+
+				// Send first step
+				generatePlanForTask = "";
+				turnCount = 0;
+				const step = state.steps[state.currentStep - 1];
+				let stepPrompt = `Step ${state.currentStep}/${state.steps.length}: ${step}\n\n${TASK_EXECUTE_PROMPT}`;
+				if (state.customInstructions) {
+					stepPrompt += `\n\nAdditional instructions: ${state.customInstructions}`;
+				}
+				stepPrompt += `\n\nCheck command: ${state.checkCommand}`;
+
+				pi.sendUserMessage(stepPrompt, { deliverAs: "followUp" });
 				return;
 			}
 
-			updateStatus(ctx);
+			// Phase 2: After step execution
+			if (state.currentStep > 0 && state.currentStep <= state.steps.length) {
+				const lastMsg = event.messages[event.messages.length - 1];
+				const stepFailed =
+					lastMsg &&
+					lastMsg.role === "assistant" &&
+					"stopReason" in lastMsg &&
+					(lastMsg.stopReason === "error" || lastMsg.stopReason === "aborted");
 
-			// Send next step
-			const nextStep = state.steps[state.currentStep - 1];
-			let stepPrompt = `Step ${state.currentStep}/${state.steps.length}: ${nextStep}\n\n${TASK_EXECUTE_PROMPT}`;
-			if (state.customInstructions) {
-				stepPrompt += `\n\nAdditional instructions: ${state.customInstructions}`;
+				if (stepFailed) {
+					state.retryCount++;
+					if (state.retryCount <= state.maxRetries) {
+						// Retry the current step
+						turnCount = 0;
+						const step = state.steps[state.currentStep - 1];
+						pi.sendUserMessage(
+							`The previous attempt failed. Retry ${state.retryCount}/${state.maxRetries}.\n\nStep ${state.currentStep}/${state.steps.length}: ${step}\n\n${TASK_EXECUTE_PROMPT}\n\nCheck command: ${state.checkCommand}`,
+							{ deliverAs: "followUp" },
+						);
+						return;
+					}
+
+					// Max retries exceeded
+					pi.sendMessage(
+						{
+							customType: "task-step-failed",
+							content: `Step ${state.currentStep} failed after ${state.maxRetries + 1} attempts. Skipping...`,
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+				} else {
+					// Auto-commit after successful step
+					const { code } = await pi.exec("git", ["rev-parse", "--git-dir"]);
+					if (code === 0) {
+						const { stdout: status } = await pi.exec("git", ["status", "--porcelain"]);
+						if (status.trim().length > 0) {
+							await pi.exec("git", ["add", "-A"]);
+							const step = state.steps[state.currentStep - 1];
+							const commitMsg = `feat: ${step.slice(0, 60)}${step.length > 60 ? "..." : ""}`;
+							await pi.exec("git", ["commit", "-m", commitMsg]);
+							ctx.ui.notify(`Committed: step ${state.currentStep}`, "info");
+						}
+					}
+				}
+
+				state.retryCount = 0;
+				state.currentStep++;
+
+				// Skip any steps that should be skipped
+				while (state.currentStep <= state.steps.length && state.skipSteps?.includes(state.currentStep - 1)) {
+					ctx.ui.notify(`Skipping step ${state.currentStep}: ${state.steps[state.currentStep - 1]}`, "info");
+					state.currentStep++;
+				}
+
+				persistState();
+
+				// Check if all steps complete
+				if (state.currentStep > state.steps.length) {
+					// All done
+					const completedList = state.steps.map((s, i) => `  ✓ ${i + 1}. ${s}`).join("\n");
+					pi.sendMessage(
+						{
+							customType: "task-complete",
+							content: `**Task Complete!** ✓\n\n${completedList}`,
+							display: true,
+						},
+						{ triggerTurn: false },
+					);
+
+					// Generate summary
+					pi.sendUserMessage("Please provide a summary of what was accomplished in this task.", {
+						deliverAs: "followUp",
+					});
+
+					stopTask(ctx, "complete");
+					return;
+				}
+
+				updateStatus(ctx);
+
+				// Send next step
+				turnCount = 0;
+				const nextStep = state.steps[state.currentStep - 1];
+				let stepPrompt = `Step ${state.currentStep}/${state.steps.length}: ${nextStep}\n\n${TASK_EXECUTE_PROMPT}`;
+				if (state.customInstructions) {
+					stepPrompt += `\n\nAdditional instructions: ${state.customInstructions}`;
+				}
+				stepPrompt += `\n\nCheck command: ${state.checkCommand}`;
+
+				pi.sendUserMessage(stepPrompt, { deliverAs: "followUp" });
 			}
-			stepPrompt += `\n\nCheck command: ${state.checkCommand}`;
-
-			pi.sendUserMessage(stepPrompt, { deliverAs: "followUp" });
+		} finally {
+			processingAgentEnd = false;
 		}
 	});
 
