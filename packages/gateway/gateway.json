@@ -1,0 +1,28 @@
+{
+	"cron": {
+		"enabled": true,
+		"jobsDir": "~/.pi/agent/gateway/cron/jobs",
+		"outputDir": "~/.pi/agent/gateway/cron/output",
+		"tickIntervalMs": 60000,
+		"maxConcurrency": 1
+	},
+	"platforms": {
+		"feishu": {
+			"appId": "",
+			"appSecret": "",
+			"domain": "feishu",
+			"connectionMode": "websocket",
+			"allowedUsers": [],
+			"groupPolicy": "open",
+			"requireMention": true,
+			"dedupCacheSize": 2048,
+			"maxMessageLength": 8000
+		}
+	},
+	"model": {
+		"provider": "ustc-llm",
+		"model": "deepseek-v4-pro",
+		"thinking": "off"
+	},
+	"apiKey": "$USTC_LLM_API_KEY"
+}

@@ -1,0 +1,154 @@
+import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { AuthStorage, createAgentSession, ModelRegistry, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { AgentOutputEvent, AgentOutputHandler, GatewayConfig, OutboundMessage } from "./types.ts";
+
+// ── Agent session wrapper ────────────────────────────────────────────────
+
+export interface AgentSessionHandle {
+	/** Send a prompt to the agent and wait for completion */
+	prompt(text: string, images?: { type: "image"; data: string; mimeType: string }[]): Promise<void>;
+
+	/** Inject a steering message while the agent is working */
+	steer(text: string): Promise<void>;
+
+	/** Queue a follow-up after agent finishes */
+	followUp(text: string): Promise<void>;
+
+	/** Abort the current agent run */
+	abort(): Promise<void>;
+
+	/** Subscribe to streaming output events */
+	onOutput(handler: AgentOutputHandler): () => void;
+
+	/** Check if agent is currently processing */
+	isBusy(): boolean;
+
+	/** Wait for agent to become idle */
+	waitForIdle(): Promise<void>;
+
+	/** Dispose the underlying session */
+	dispose(): Promise<void>;
+}
+
+// ── Factory ──────────────────────────────────────────────────────────────
+
+export async function createAgentSessionHandle(config: GatewayConfig): Promise<AgentSessionHandle> {
+	const authStorage = AuthStorage.create(config.agentDir ? `${config.agentDir}/auth.json` : undefined);
+	const modelRegistry = ModelRegistry.create(authStorage);
+
+	// Apply API key override
+	if (config.apiKey && config.model?.provider) {
+		authStorage.setRuntimeApiKey(config.model.provider, config.apiKey);
+	}
+
+	const { session } = await createAgentSession({
+		sessionManager: SessionManager.inMemory(config.cwd ?? process.cwd()),
+		authStorage,
+		modelRegistry,
+		tools: config.tools,
+		noTools: config.noBuiltinTools ? "builtin" : undefined,
+		cwd: config.cwd,
+		agentDir: config.agentDir,
+	});
+
+	// Apply model override
+	if (config.model?.provider && config.model?.model) {
+		const models = await modelRegistry.getAvailable();
+		const model = models.find((m) => m.provider === config.model!.provider && m.id === config.model!.model);
+		if (model) {
+			await session.setModel(model);
+		}
+	}
+
+	return wrapAgentSession(session);
+}
+
+// ── Internal wrapper ─────────────────────────────────────────────────────
+
+function wrapAgentSession(session: Awaited<ReturnType<typeof createAgentSession>>["session"]): AgentSessionHandle {
+	const outputHandlers: Set<AgentOutputHandler> = new Set();
+
+	// Subscribe to all agent events and convert to AgentOutputEvent
+	const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
+		for (const handler of outputHandlers) {
+			convertAndDispatch(event, handler);
+		}
+	});
+
+	return {
+		async prompt(text, images) {
+			await session.prompt(text, { images });
+		},
+
+		async steer(text) {
+			await session.steer(text);
+		},
+
+		async followUp(text) {
+			await session.followUp(text);
+		},
+
+		async abort() {
+			await session.abort();
+		},
+
+		onOutput(handler) {
+			outputHandlers.add(handler);
+			return () => outputHandlers.delete(handler);
+		},
+
+		isBusy() {
+			return session.isStreaming;
+		},
+
+		async waitForIdle() {
+			await session.agent.waitForIdle();
+		},
+
+		async dispose() {
+			unsubscribe();
+			outputHandlers.clear();
+			await session.dispose();
+		},
+	};
+}
+
+// ── Event conversion ─────────────────────────────────────────────────────
+
+function convertAndDispatch(event: AgentSessionEvent, handler: AgentOutputHandler): void {
+	switch (event.type) {
+		case "message_update": {
+			const e = event.assistantMessageEvent;
+			switch (e.type) {
+				case "text_delta":
+					handler({ type: "text_delta", delta: e.delta });
+					break;
+				case "thinking_delta":
+					handler({ type: "thinking_delta", delta: e.delta });
+					break;
+			}
+			break;
+		}
+
+		case "tool_execution_start":
+			handler({ type: "tool_start", toolName: event.toolName });
+			break;
+
+		case "tool_execution_end":
+			handler({
+				type: "tool_end",
+				toolName: event.toolName,
+				result: event.isError ? `Error: ${String(event.result ?? "unknown")}` : "Success",
+			});
+			break;
+
+		case "turn_end":
+			handler({ type: "turn_end", messages: event.message ? [event.message] : [] });
+			break;
+
+		case "agent_end":
+			// Don't fire turn_end here — turn_end already fired before agent_end.
+			break;
+	}
+}

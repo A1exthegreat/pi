@@ -1,0 +1,38 @@
+{
+	"cron": {
+		"enabled": true,
+		"jobsDir": "~/.pi/agent/gateway/cron/jobs",
+		"outputDir": "~/.pi/agent/gateway/cron/output",
+		"tickIntervalMs": 60000,
+		"maxConcurrency": 1,
+		"homeChannel": {
+			"platform": "feishu",
+			"target": "oc_XXXXXXXXXXXXX"
+		}
+	},
+	"platforms": {
+		"feishu": {
+			"appId": "cli_a7XXXXXXXXXXXX",
+			"appSecret": "XXXXXXXXXXXXXXXXXXXXXXXX",
+			"domain": "lark",
+			"connectionMode": "webhook",
+			"verificationToken": "XXXXXXXXXXXX",
+			"encryptKey": "XXXXXXXXXXXX",
+			"webhookHost": "0.0.0.0",
+			"webhookPort": 8765,
+			"webhookPath": "/feishu/webhook",
+			"allowedUsers": ["ou_XXXXXXXXXXXX"],
+			"groupPolicy": "allowlist",
+			"requireMention": true,
+			"dedupCacheSize": 2048,
+			"maxMessageLength": 8000
+		}
+	},
+	"model": {
+		"provider": "openai",
+		"model": "gpt-4o",
+		"thinking": "low"
+	},
+	"apiKey": "$OPENAI_API_KEY",
+	"tools": ["read", "bash", "edit", "write", "grep", "find", "ls"]
+}
