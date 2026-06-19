@@ -4760,7 +4760,7 @@ export class InteractiveMode {
 			this.editorContainer.clear();
 			this.editorContainer.addChild(editor);
 			this.ui.setFocus(editor);
-			this.ui.requestRender();
+			this.ui.requestRender(true);
 		};
 
 		try {
