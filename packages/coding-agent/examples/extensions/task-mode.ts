@@ -23,21 +23,14 @@
  *    e. Continue to next step
  * 5. Show completion summary
  *
- * Configuration via environment variables:
- *   PI_TASK_CHECK_CMD=command   Check command (default: "npm run check")
- *   PI_TASK_MAX_RETRIES=n       Max retries per step (default: 2)
+ * Configuration via settings.json:
+ *   task.checkCommand: string   Check command (default: "npm run check")
+ *   task.maxRetries: number     Max retries per step (default: 2)
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-
-// ============================================================================
-// Configuration
-// ============================================================================
-
-const DEFAULT_CHECK_CMD = process.env.PI_TASK_CHECK_CMD ?? "npm run check";
-const DEFAULT_MAX_RETRIES = Number(process.env.PI_TASK_MAX_RETRIES) || 2;
 
 // ============================================================================
 // Plan Parsing with Special Commands
@@ -61,6 +54,9 @@ function parsePlanSteps(text: string): ParsedPlan {
 	const skipSteps: number[] = [];
 	let restartFrom: number | undefined;
 	let customInstructions: string | undefined;
+
+	// Strip bold markers before parsing — inline **bold** breaks the step regex
+	const cleanText = text.replace(/\*\*/g, "");
 
 	// Process special commands in comments
 	const processLine = (line: string): string | null => {
@@ -116,7 +112,7 @@ function parsePlanSteps(text: string): ParsedPlan {
 	};
 
 	// Split into lines and process
-	const lines = text.split("\n");
+	const lines = cleanText.split("\n");
 	let foundPlanSection = false;
 
 	for (const line of lines) {
@@ -128,8 +124,14 @@ function parsePlanSteps(text: string): ParsedPlan {
 			continue;
 		}
 
+		// When we leave the Plan section, stop collecting steps
+		if (trimmed.match(/^##\s/)) {
+			foundPlanSection = false;
+			continue;
+		}
+
 		// Skip empty lines and horizontal rules
-		if (!trimmed || trimmed === "---" || trimmed.match(/^##\s/)) {
+		if (!trimmed || trimmed === "---") {
 			continue;
 		}
 
@@ -139,8 +141,8 @@ function parsePlanSteps(text: string): ParsedPlan {
 			continue;
 		}
 
-		// Try to match numbered step
-		const stepRegex = /^(\d+)\.\s+(?:\*\*)?([^*\n]+)(?:\*\*)?(?:\s*[-–—:]\s*(.+))?$/;
+		// Try to match numbered step (no bold delimiters needed — already stripped)
+		const stepRegex = /^(\d+)\.\s+(.+?)(?:\s*[-–—:]\s*(.+))?$/;
 		const match = processed.match(stepRegex);
 		if (match) {
 			const title = (match[2] ?? "").trim();
@@ -149,8 +151,8 @@ function parsePlanSteps(text: string): ParsedPlan {
 			if (title) {
 				steps.push(stepText);
 			}
-		} else if (foundPlanSection || steps.length > 0) {
-			// If in plan section or already found steps, process as potential step
+		} else if (foundPlanSection) {
+			// In plan section but not a numbered line — treat as step text
 			const clean = trimmed.replace(/^[\d*.•-]+\s*/, "").trim();
 			if (clean) {
 				steps.push(clean);
@@ -158,9 +160,9 @@ function parsePlanSteps(text: string): ParsedPlan {
 		}
 	}
 
-	// Fallback: parse from plan section if no numbered steps found
+	// Fallback: parse from plan section if no steps found
 	if (steps.length === 0) {
-		const planSection = text.match(/##\s*Plan\s*\n([\s\S]*?)(?=\n##|$)/i);
+		const planSection = cleanText.match(/##\s*Plan\s*\n([\s\S]*?)(?=\n##|$)/i);
 		if (planSection) {
 			const planLines = planSection[1]
 				.split("\n")
@@ -255,8 +257,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 		steps: [],
 		currentStep: 0,
 		retryCount: 0,
-		checkCommand: DEFAULT_CHECK_CMD,
-		maxRetries: DEFAULT_MAX_RETRIES,
+		checkCommand: "npm run check",
+		maxRetries: 2,
 		planText: undefined,
 		skipSteps: undefined,
 		customInstructions: undefined,
@@ -356,8 +358,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			state.steps = [];
 			state.currentStep = 0;
 			state.retryCount = 0;
-			state.checkCommand = DEFAULT_CHECK_CMD;
-			state.maxRetries = DEFAULT_MAX_RETRIES;
+			state.checkCommand = ctx.settings.task?.checkCommand ?? "npm run check";
+			state.maxRetries = ctx.settings.task?.maxRetries ?? 2;
 			state.planText = undefined;
 			state.skipSteps = undefined;
 			state.customInstructions = undefined;
@@ -535,8 +537,6 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 				{ triggerTurn: false },
 			);
 
-			persistState();
-			updateStatus(ctx);
 			ctx.ui.notify(`Plan: ${state.steps.length} steps`, "info");
 
 			// Determine starting step
@@ -636,7 +636,6 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 			}
 
 			persistState();
-			updateStatus(ctx);
 
 			// Check if all steps complete
 			if (state.currentStep > state.steps.length) {
@@ -659,6 +658,8 @@ export default function taskModeExtension(pi: ExtensionAPI) {
 				stopTask(ctx, "complete");
 				return;
 			}
+
+			updateStatus(ctx);
 
 			// Send next step
 			const nextStep = state.steps[state.currentStep - 1];
