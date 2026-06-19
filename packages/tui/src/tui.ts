@@ -1264,6 +1264,9 @@ export class TUI extends Container {
 				if (i > viewportTopForRender) buffer += "\r\n";
 				buffer += newLines[i];
 			}
+			// Clear any remaining rows below the viewport content so the
+			// terminal is filled to full height even when content is sparse.
+			buffer += "\x1b[J";
 			buffer += "\x1b[?2026l"; // End synchronized output
 			this.terminal.write(buffer);
 
