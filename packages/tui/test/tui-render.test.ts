@@ -697,7 +697,7 @@ describe("TUI scroll offset", () => {
 		tui.stop();
 	});
 
-	it("requestRender(true) resets scroll state and preserves scrollback", async () => {
+	it("requestRender(true) writes all content to terminal scrollback", async () => {
 		const terminal = new LoggingVirtualTerminal(30, 8);
 		const tui = new TUI(terminal);
 		const comp = new TestComponent();
@@ -712,23 +712,20 @@ describe("TUI scroll offset", () => {
 		assert.ok(tui.isScrolled());
 		assert.strictEqual(tui.getScrollOffset(), 10);
 
-		// Simulate a session switch: force-reset the TUI
-		// Capture writes before the force render to isolate new writes
+		// Capture writes before force render
 		const writesBefore = terminal.getWrites();
 		tui.requestRender(true);
 		await terminal.waitForRender();
-		const allWrites = terminal.getWrites();
-		const newWrites = allWrites.slice(writesBefore.length);
+		const newWrites = terminal.getWrites().slice(writesBefore.length);
 
 		// After force render, scroll state should be fully reset
 		assert.ok(!tui.isScrolled(), "should not be scrolled after force render");
 		assert.strictEqual(tui.getScrollOffset(), 0, "scrollOffset should be 0");
 
-		// requestRender(true) must NOT clear terminal scrollback (\x1b[3J)
-		assert.ok(
-			!newWrites.includes("\x1b[3J"),
-			"requestRender(true) should preserve terminal scrollback, not emit \\x1b[3J",
-		);
+		// Force render writes ALL 25 lines to terminal so scrollback has full history.
+		// Count occurrences of "Line " to verify all content was written.
+		const lineCount = (newWrites.match(/Line /g) || []).length;
+		assert.ok(lineCount >= 25, `expected >= 25 Line entries in terminal writes, got ${lineCount}`);
 
 		// Scrolling should still work after the reset
 		tui.scrollUp(5);

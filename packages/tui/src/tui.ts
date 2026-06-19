@@ -1297,18 +1297,36 @@ export class TUI extends Container {
 			fs.appendFileSync(logPath, msg);
 		};
 
-		// Force full re-render without clearing terminal scrollback.
-		// Used by requestRender(true) for session switches to reset the TUI
-		// viewport state while preserving native terminal scrollback.
+		// Force full re-render after session switch: write ALL content
+		// lines to the terminal so the native scrollback contains the
+		// complete session history, accessible via the scrollbar.
 		if (this._forceFullRender) {
 			this._forceFullRender = false;
-			logRedraw("force full render (preserve scrollback)");
-			// Clear screen and home cursor, but preserve scrollback.
-			// fullRender(true) emits \x1b[3J which destroys the scrollback;
-			// we emit \x1b[2J\x1b[H outside synchronized output to avoid
-			// nesting \x1b[?2026h (fullRender(false) opens its own).
-			this.terminal.write(this.deleteKittyImages(this.previousKittyImageIds) + "\x1b[2J\x1b[H");
-			fullRender(false);
+			logRedraw("force full render (all content to scrollback)");
+			this.fullRedrawCount += 1;
+			let buffer = "\x1b[?2026h";
+			buffer += this.deleteKittyImages(this.previousKittyImageIds);
+			// Clear screen + scrollback, then write every line from top.
+			// The terminal will scroll earlier lines into its scrollback
+			// buffer so the scrollbar shows the full history.
+			buffer += "\x1b[2J\x1b[H\x1b[3J";
+			for (let i = 0; i < newLines.length; i++) {
+				if (i > 0) buffer += "\r\n";
+				buffer += newLines[i];
+			}
+			buffer += "\x1b[?2026l";
+			this.terminal.write(buffer);
+
+			this.cursorRow = Math.max(0, newLines.length - 1);
+			this.hardwareCursorRow = Math.max(0, newLines.length - 1);
+			this.maxLinesRendered = newLines.length;
+			this.previousViewportTop = 0;
+			this.positionHardwareCursor(cursorPos, newLines.length);
+			this.previousLines = newLines;
+			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
+			this.previousWidth = width;
+			this.lastRenderedScrollOffset = 0;
+			this.previousHeight = height;
 			return;
 		}
 
