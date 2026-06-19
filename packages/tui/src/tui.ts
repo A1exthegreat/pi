@@ -1250,6 +1250,32 @@ export class TUI extends Container {
 
 		newLines = this.applyLineResets(newLines);
 
+		// Write every rendered line to the terminal so the native scrollback
+		// buffer contains the full content. Used for session switches and
+		// terminal resizes where wrapping changes invalidate old scrollback.
+		const flushAllLines = () => {
+			this.fullRedrawCount += 1;
+			let buf = "\x1b[?2026h";
+			buf += this.deleteKittyImages(this.previousKittyImageIds);
+			buf += "\x1b[2J\x1b[H\x1b[3J";
+			for (let i = 0; i < newLines.length; i++) {
+				if (i > 0) buf += "\r\n";
+				buf += newLines[i];
+			}
+			buf += "\x1b[?2026l";
+			this.terminal.write(buf);
+			this.cursorRow = Math.max(0, newLines.length - 1);
+			this.hardwareCursorRow = Math.max(0, newLines.length - 1);
+			this.maxLinesRendered = newLines.length;
+			this.previousViewportTop = 0;
+			this.positionHardwareCursor(cursorPos, newLines.length);
+			this.previousLines = newLines;
+			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
+			this.previousWidth = width;
+			this.lastRenderedScrollOffset = this.scrollOffset;
+			this.previousHeight = height;
+		};
+
 		// Helper to clear scrollback and viewport and render all new lines
 		const fullRender = (clear: boolean): void => {
 			this.fullRedrawCount += 1;
@@ -1303,30 +1329,7 @@ export class TUI extends Container {
 		if (this._forceFullRender) {
 			this._forceFullRender = false;
 			logRedraw("force full render (all content to scrollback)");
-			this.fullRedrawCount += 1;
-			let buffer = "\x1b[?2026h";
-			buffer += this.deleteKittyImages(this.previousKittyImageIds);
-			// Clear screen + scrollback, then write every line from top.
-			// The terminal will scroll earlier lines into its scrollback
-			// buffer so the scrollbar shows the full history.
-			buffer += "\x1b[2J\x1b[H\x1b[3J";
-			for (let i = 0; i < newLines.length; i++) {
-				if (i > 0) buffer += "\r\n";
-				buffer += newLines[i];
-			}
-			buffer += "\x1b[?2026l";
-			this.terminal.write(buffer);
-
-			this.cursorRow = Math.max(0, newLines.length - 1);
-			this.hardwareCursorRow = Math.max(0, newLines.length - 1);
-			this.maxLinesRendered = newLines.length;
-			this.previousViewportTop = 0;
-			this.positionHardwareCursor(cursorPos, newLines.length);
-			this.previousLines = newLines;
-			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
-			this.previousWidth = width;
-			this.lastRenderedScrollOffset = 0;
-			this.previousHeight = height;
+			flushAllLines();
 			return;
 		}
 
@@ -1338,10 +1341,11 @@ export class TUI extends Container {
 		}
 
 		// Width changes always need a full re-render because wrapping changes.
-		// Must clear scrollback too: old content had different line wrapping.
+		// Write all content lines with new wrapping so terminal scrollback
+		// contains correctly-wrapped content, not stale old-wrapping lines.
 		if (widthChanged) {
 			logRedraw(`terminal width changed (${this.previousWidth} -> ${width})`);
-			fullRender(true);
+			flushAllLines();
 			return;
 		}
 
@@ -1350,7 +1354,7 @@ export class TUI extends Container {
 		// In that environment, a full redraw causes the entire history to replay on every toggle.
 		if (heightChanged && !isTermuxSession()) {
 			logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
-			fullRender(true);
+			flushAllLines();
 			return;
 		}
 

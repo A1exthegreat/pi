@@ -8,7 +8,7 @@
  *   pi --extension examples/extensions/thinking-mode-control.ts
  *
  * Behavior:
- *   - Automatically sets thinking to "collapsed" mode on session start
+ *   - Automatically sets thinking to "show" mode on session start
  *   - Provides /thinking-mode command to switch between modes
  *
  * Commands:
@@ -26,7 +26,7 @@ const MODE_LABELS: Record<ThinkingMode, string> = {
 };
 
 export default function (pi: ExtensionAPI) {
-	let currentMode: ThinkingMode = "collapsed";
+	let currentMode: ThinkingMode = "show"; // 默认展开显示
 
 	const applyMode = (ctx: ExtensionContext, mode: ThinkingMode) => {
 		currentMode = mode;
@@ -40,8 +40,8 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
-		// Set default mode to collapsed when session starts
-		applyMode(ctx, "collapsed");
+		// Set default mode to show when session starts
+		applyMode(ctx, "show");
 	});
 
 	pi.registerCommand("thinking-mode", {
