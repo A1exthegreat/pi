@@ -1501,6 +1501,7 @@ export class InteractiveMode {
 	}
 
 	private renderCurrentSessionState(): void {
+		this.ui.scrollToBottom();
 		this.ui.requestRender(true);
 		this.chatContainer.clear();
 		this.pendingMessagesContainer.clear();
