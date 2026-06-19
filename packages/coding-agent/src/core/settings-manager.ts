@@ -57,6 +57,13 @@ export interface WarningSettings {
 	anthropicExtraUsage?: boolean; // default: true
 }
 
+export interface TaskSettings {
+	/** Check command to run after each step (default: "npm run check") */
+	checkCommand?: string;
+	/** Max retries per step (default: 2) */
+	maxRetries?: number;
+}
+
 export type TransportSetting = Transport;
 
 /**
@@ -110,6 +117,7 @@ export interface Settings {
 	sessionDir?: string; // Custom session storage directory (same format as --session-dir CLI flag)
 	httpIdleTimeoutMs?: number; // HTTP header/body idle timeout in milliseconds; 0 disables it
 	websocketConnectTimeoutMs?: number; // WebSocket connect/open handshake timeout in milliseconds; 0 disables it
+	task?: TaskSettings; // Task mode configuration (checkCommand, maxRetries)
 }
 
 /** Deep merge settings: project/overrides take precedence, nested objects merge recursively */
@@ -421,6 +429,11 @@ export class SettingsManager {
 		}
 
 		return settings as Settings;
+	}
+
+	/** Get the merged settings (global + project overrides). */
+	getSettings(): Settings {
+		return this.settings;
 	}
 
 	getGlobalSettings(): Settings {
@@ -1114,5 +1127,17 @@ export class SettingsManager {
 		this.globalSettings.warnings = { ...warnings };
 		this.markModified("warnings");
 		this.save();
+	}
+
+	getTaskCheckCommand(): string {
+		return this.settings.task?.checkCommand ?? "npm run check";
+	}
+
+	getTaskMaxRetries(): number {
+		return this.settings.task?.maxRetries ?? 2;
+	}
+
+	getTaskSettings(): TaskSettings {
+		return { ...(this.settings.task ?? {}) };
 	}
 }
