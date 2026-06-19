@@ -1303,6 +1303,11 @@ export class TUI extends Container {
 		if (this._forceFullRender) {
 			this._forceFullRender = false;
 			logRedraw("force full render (preserve scrollback)");
+			// Clear screen and home cursor, but preserve scrollback.
+			// fullRender(true) emits \x1b[3J which destroys the scrollback;
+			// we emit \x1b[2J\x1b[H separately then use fullRender(false).
+			const clearBuffer = "\x1b[?2026h" + this.deleteKittyImages(this.previousKittyImageIds) + "\x1b[2J\x1b[H";
+			this.terminal.write(clearBuffer);
 			fullRender(false);
 			return;
 		}
