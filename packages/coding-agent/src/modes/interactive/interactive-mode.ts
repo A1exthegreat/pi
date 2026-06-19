@@ -263,7 +263,7 @@ export class InteractiveMode {
 	// Thinking block visibility state
 	private hideThinkingBlock = false;
 	private thinkingExpanded = false;
-	// The above field is used by Ctrl+T toggle
+	// The above field is used by Ctrl+T toggle and setThinkingModeFromExtension
 
 	// Skill commands: command name -> skill file path
 	private skillCommands = new Map<string, string>();
@@ -1498,7 +1498,7 @@ export class InteractiveMode {
 	}
 
 	private renderCurrentSessionState(): void {
-		this.ui.scrollToBottom();
+		this.ui.requestRender(true);
 		this.chatContainer.clear();
 		this.pendingMessagesContainer.clear();
 		this.compactionQueuedMessages = [];
@@ -1633,6 +1633,71 @@ export class InteractiveMode {
 			this.streamingComponent.setHiddenThinkingLabel(this.hiddenThinkingLabel);
 		}
 		this.ui.requestRender();
+	}
+
+	/**
+	 * Set the thinking block display mode from extension.
+	 * @param mode - "show" to display directly, "collapsed" for expandable label, "expanded" to show content, undefined to restore default
+	 */
+	public setThinkingModeFromExtension(mode: "show" | "collapsed" | "expanded" | undefined): void {
+		if (mode === undefined) {
+			// Restore to default (show mode = not hidden, not expanded)
+			mode = "show";
+		}
+
+		const wasHidden = this.hideThinkingBlock;
+		const wasExpanded = this.thinkingExpanded;
+
+		if (mode === "show") {
+			this.hideThinkingBlock = false;
+			this.thinkingExpanded = false;
+		} else if (mode === "collapsed") {
+			this.hideThinkingBlock = true;
+			this.thinkingExpanded = false;
+		} else if (mode === "expanded") {
+			this.hideThinkingBlock = true;
+			this.thinkingExpanded = true;
+		}
+
+		// Only update components if state actually changed
+		if (wasHidden !== this.hideThinkingBlock || wasExpanded !== this.thinkingExpanded) {
+			this.applyThinkingModeToComponents();
+			this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
+			this.ui.requestRender();
+		}
+	}
+
+	private applyThinkingModeToComponents(): void {
+		for (const child of this.chatContainer.children) {
+			if (child instanceof AssistantMessageComponent) {
+				child.setHideThinkingBlock(this.hideThinkingBlock);
+				if (this.hideThinkingBlock && this.thinkingExpanded) {
+					child.toggleThinkingExpand();
+				} else if (!this.hideThinkingBlock) {
+					child.resetThinkingExpand();
+				} else if (child.isThinkingExpanded()) {
+					child.toggleThinkingExpand();
+				}
+			}
+		}
+
+		if (this.streamingComponent && this.streamingMessage) {
+			this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
+			if (this.hideThinkingBlock && this.thinkingExpanded) {
+				this.streamingComponent.toggleThinkingExpand();
+			} else if (!this.hideThinkingBlock) {
+				this.streamingComponent.resetThinkingExpand();
+			}
+		}
+
+		this.chatContainer.clear();
+		this.rebuildChatFromMessages();
+
+		// Re-add streaming component if present
+		if (this.streamingComponent && this.streamingMessage) {
+			this.streamingComponent.updateContent(this.streamingMessage);
+			this.chatContainer.addChild(this.streamingComponent);
+		}
 	}
 
 	/**
@@ -1874,6 +1939,7 @@ export class InteractiveMode {
 			setWorkingVisible: (visible) => this.setWorkingVisible(visible),
 			setWorkingIndicator: (options) => this.setWorkingIndicator(options),
 			setHiddenThinkingLabel: (label) => this.setHiddenThinkingLabel(label),
+			setThinkingMode: (mode) => this.setThinkingModeFromExtension(mode),
 			setWidget: (key, content, options) => this.setExtensionWidget(key, content, options),
 			setFooter: (factory) => this.setExtensionFooter(factory),
 			setHeader: (factory) => this.setExtensionHeader(factory),
