@@ -1338,18 +1338,22 @@ export class TUI extends Container {
 		}
 
 		// Width changes always need a full re-render because wrapping changes.
+		// Preserve terminal scrollback: only clear screen, not scrollback.
 		if (widthChanged) {
 			logRedraw(`terminal width changed (${this.previousWidth} -> ${width})`);
-			fullRender(true);
+			this.terminal.write("\x1b[2J\x1b[H");
+			fullRender(false);
 			return;
 		}
 
 		// Height changes normally need a full re-render to keep the visible viewport aligned,
 		// but Termux changes height when the software keyboard shows or hides.
 		// In that environment, a full redraw causes the entire history to replay on every toggle.
+		// Preserve terminal scrollback: only clear screen, not scrollback.
 		if (heightChanged && !isTermuxSession()) {
 			logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
-			fullRender(true);
+			this.terminal.write("\x1b[2J\x1b[H");
+			fullRender(false);
 			return;
 		}
 
@@ -1358,7 +1362,8 @@ export class TUI extends Container {
 		// Configurable via setClearOnShrink() or PI_CLEAR_ON_SHRINK=0 env var
 		if (this.clearOnShrink && newLines.length < this.maxLinesRendered && this.overlayStack.length === 0) {
 			logRedraw(`clearOnShrink (maxLinesRendered=${this.maxLinesRendered})`);
-			fullRender(true);
+			this.terminal.write("\x1b[2J\x1b[H");
+			fullRender(false);
 			return;
 		}
 
@@ -1415,7 +1420,8 @@ export class TUI extends Container {
 				const targetRow = Math.max(0, newLines.length - 1);
 				if (targetRow < prevViewportTop) {
 					logRedraw(`deleted lines moved viewport up (${targetRow} < ${prevViewportTop})`);
-					fullRender(true);
+					this.terminal.write("\x1b[2J\x1b[H");
+					fullRender(false);
 					return;
 				}
 				const lineDiff = computeLineDiff(targetRow);
@@ -1426,7 +1432,8 @@ export class TUI extends Container {
 				const extraLines = this.previousLines.length - newLines.length;
 				if (extraLines > height) {
 					logRedraw(`extraLines > height (${extraLines} > ${height})`);
-					fullRender(true);
+					this.terminal.write("\x1b[2J\x1b[H");
+					fullRender(false);
 					return;
 				}
 				if (extraLines > 0) {
