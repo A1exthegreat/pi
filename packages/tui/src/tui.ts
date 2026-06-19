@@ -1375,7 +1375,10 @@ export class TUI extends Container {
 		if (firstChanged === -1) {
 			if (this.scrollOffset !== this.lastRenderedScrollOffset) {
 				logRedraw("viewport shifted (scroll), no content changes");
-				fullRender(true);
+				// Clear screen without destroying scrollback, then re-render viewport.
+				// fullRender(true) would emit \x1b[3J which we want to avoid.
+				this.terminal.write("\x1b[2J\x1b[H");
+				fullRender(false);
 				return;
 			}
 			this.positionHardwareCursor(cursorPos, newLines.length);
