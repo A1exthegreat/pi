@@ -1338,22 +1338,19 @@ export class TUI extends Container {
 		}
 
 		// Width changes always need a full re-render because wrapping changes.
-		// Preserve terminal scrollback: only clear screen, not scrollback.
+		// Must clear scrollback too: old content had different line wrapping.
 		if (widthChanged) {
 			logRedraw(`terminal width changed (${this.previousWidth} -> ${width})`);
-			this.terminal.write("\x1b[2J\x1b[H");
-			fullRender(false);
+			fullRender(true);
 			return;
 		}
 
 		// Height changes normally need a full re-render to keep the visible viewport aligned,
 		// but Termux changes height when the software keyboard shows or hides.
 		// In that environment, a full redraw causes the entire history to replay on every toggle.
-		// Preserve terminal scrollback: only clear screen, not scrollback.
 		if (heightChanged && !isTermuxSession()) {
 			logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
-			this.terminal.write("\x1b[2J\x1b[H");
-			fullRender(false);
+			fullRender(true);
 			return;
 		}
 
