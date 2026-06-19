@@ -162,6 +162,15 @@ export interface ExtensionUIContext {
 	 */
 	setHiddenThinkingLabel(label?: string): void;
 
+	/**
+	 * Set the thinking block display mode.
+	 * - "show": Display thinking content directly
+	 * - "collapsed": Show expandable [+] label (click or Ctrl+T to expand)
+	 * - "expanded": Show thinking content even when hidden
+	 * - undefined: Restore to default (based on Ctrl+T cycle position)
+	 */
+	setThinkingMode(mode: "show" | "collapsed" | "expanded" | undefined): void;
+
 	/** Set a widget to display above or below the editor. Accepts string array or component factory. */
 	setWidget(key: string, content: string[] | undefined, options?: ExtensionWidgetOptions): void;
 	setWidget(

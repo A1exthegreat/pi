@@ -200,6 +200,7 @@ const noOpUIContext: ExtensionUIContext = {
 	setWorkingVisible: () => {},
 	setWorkingIndicator: () => {},
 	setHiddenThinkingLabel: () => {},
+	setThinkingMode: () => {},
 	setWidget: () => {},
 	setFooter: () => {},
 	setHeader: () => {},
