@@ -1691,7 +1691,7 @@ export class InteractiveMode {
 		}
 
 		this.chatContainer.clear();
-		this.rebuildChatFromMessages();
+		this.rebuildChatFromMessages(true);
 
 		// Re-add streaming component if present
 		if (this.streamingComponent && this.streamingMessage) {
@@ -2895,7 +2895,7 @@ export class InteractiveMode {
 					}
 				} else if (event.result) {
 					this.chatContainer.clear();
-					this.rebuildChatFromMessages();
+					this.rebuildChatFromMessages(true);
 					this.addMessageToChat(
 						createCompactionSummaryMessage(
 							event.result.summary,
@@ -3244,10 +3244,15 @@ export class InteractiveMode {
 		});
 	}
 
-	private rebuildChatFromMessages(): void {
+	private rebuildChatFromMessages(forceRender = false): void {
 		this.chatContainer.clear();
 		const context = this.sessionManager.buildSessionContext();
 		this.renderSessionContext(context);
+		// renderSessionContext calls requestRender(false);
+		// if a full viewport reset is needed, force it here
+		if (forceRender) {
+			this.ui.requestRender(true);
+		}
 	}
 
 	// =========================================================================
@@ -3570,7 +3575,7 @@ export class InteractiveMode {
 
 		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
 		this.chatContainer.clear();
-		this.rebuildChatFromMessages();
+		this.rebuildChatFromMessages(true);
 
 		// If streaming, re-add with updated state
 		if (this.streamingComponent && this.streamingMessage) {
@@ -3993,7 +3998,7 @@ export class InteractiveMode {
 							}
 						}
 						this.chatContainer.clear();
-						this.rebuildChatFromMessages();
+						this.rebuildChatFromMessages(true);
 					},
 					onQuietStartupChange: (enabled) => {
 						this.settingsManager.setQuietStartup(enabled);
