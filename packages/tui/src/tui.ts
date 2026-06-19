@@ -1457,7 +1457,10 @@ export class TUI extends Container {
 		// If the first changed line is above the previous viewport, we need a full redraw.
 		if (firstChanged < prevViewportTop) {
 			logRedraw(`firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`);
-			fullRender(true);
+			// Clear screen without destroying scrollback so terminal
+			// scrollbar preserves previously accumulated content.
+			this.terminal.write("\x1b[2J\x1b[H");
+			fullRender(false);
 			return;
 		}
 
@@ -1467,7 +1470,10 @@ export class TUI extends Container {
 		// the current scroll offset.
 		if (!this.autoScroll && appendStart) {
 			logRedraw("user scrolled up, content grew");
-			fullRender(true);
+			// Clear screen without destroying scrollback so terminal
+			// scrollbar preserves previously accumulated content.
+			this.terminal.write("\x1b[2J\x1b[H");
+			fullRender(false);
 			return;
 		}
 
