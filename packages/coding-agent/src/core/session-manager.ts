@@ -321,11 +321,17 @@ export function getLatestCompactionEntry(entries: SessionEntry[]): CompactionEnt
  * Build the session context from entries using tree traversal.
  * If leafId is provided, walks from that entry to root.
  * Handles compaction and branch summaries along the path.
+ *
+ * @param entries - All session entries
+ * @param leafId - Current leaf to traverse from (null = no messages, undefined = last entry)
+ * @param byId - Optional uuid index for entries
+ * @param labelsById - Optional map of entry labels (entries with these labels are excluded from context)
  */
 export function buildSessionContext(
 	entries: SessionEntry[],
 	leafId?: string | null,
 	byId?: Map<string, SessionEntry>,
+	labelsById?: Map<string, string>,
 ): SessionContext {
 	// Build uuid index if not available
 	if (!byId) {
@@ -386,6 +392,14 @@ export function buildSessionContext(
 	const messages: AgentMessage[] = [];
 
 	const appendMessage = (entry: SessionEntry) => {
+		// Skip entries that have special labels (e.g., "retried" from /retry extension)
+		if (labelsById?.has(entry.id)) {
+			const label = labelsById.get(entry.id);
+			if (label === "retried") {
+				return; // Don't include retried messages in LLM context
+			}
+		}
+
 		if (entry.type === "message") {
 			messages.push(entry.message);
 		} else if (entry.type === "custom_message") {
@@ -1161,9 +1175,10 @@ export class SessionManager {
 	/**
 	 * Build the session context (what gets sent to the LLM).
 	 * Uses tree traversal from current leaf.
+	 * Entries with label "retried" are excluded from the context.
 	 */
 	buildSessionContext(): SessionContext {
-		return buildSessionContext(this.getEntries(), this.leafId, this.byId);
+		return buildSessionContext(this.getEntries(), this.leafId, this.byId, this.labelsById);
 	}
 
 	/**

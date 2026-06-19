@@ -2,7 +2,7 @@
  * Thinking Mode Control Extension
  *
  * Demonstrates how extensions can control thinking block display mode
- * using `ctx.ui.setThinkingMode()`, providing an alternative to Ctrl+T.
+ * using `ctx.ui.setThinkingMode()`.
  *
  * Usage:
  *   pi --extension examples/extensions/thinking-mode-control.ts
@@ -14,17 +14,15 @@
  * Commands:
  *   /thinking-mode show      - Show thinking content directly
  *   /thinking-mode collapsed - Show expandable [+] label (default)
- *   /thinking-mode expanded  - Show thinking content even when hidden
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-type ThinkingMode = "show" | "collapsed" | "expanded";
+type ThinkingMode = "show" | "collapsed";
 
 const MODE_LABELS: Record<ThinkingMode, string> = {
 	show: "show",
 	collapsed: "collapsed",
-	expanded: "expanded",
 };
 
 export default function (pi: ExtensionAPI) {
@@ -36,8 +34,7 @@ export default function (pi: ExtensionAPI) {
 
 		const messages: Record<ThinkingMode, string> = {
 			show: "Thinking: shown directly",
-			collapsed: "Thinking: collapsed (click [+ ] to expand)",
-			expanded: "Thinking: expanded",
+			collapsed: "Thinking: collapsed (click [+] to expand)",
 		};
 		ctx.ui.notify(messages[mode], "info");
 	};
@@ -48,7 +45,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("thinking-mode", {
-		description: "Control thinking block display mode. Usage: /thinking-mode [show|collapsed|expanded]",
+		description: "Control thinking display mode. Usage: /thinking-mode [show|collapsed]",
 		handler: async (args, ctx) => {
 			const modeArg = args.trim().toLowerCase();
 
@@ -62,10 +59,8 @@ export default function (pi: ExtensionAPI) {
 				applyMode(ctx, "show");
 			} else if (modeArg === "collapsed" || modeArg === "c" || modeArg === "hide" || modeArg === "h") {
 				applyMode(ctx, "collapsed");
-			} else if (modeArg === "expanded" || modeArg === "e" || modeArg === "expand" || modeArg === "x") {
-				applyMode(ctx, "expanded");
 			} else {
-				ctx.ui.notify(`Invalid mode: ${modeArg}. Use: show, collapsed, or expanded`, "error");
+				ctx.ui.notify(`Invalid mode: ${modeArg}. Use: show or collapsed`, "error");
 			}
 		},
 	});

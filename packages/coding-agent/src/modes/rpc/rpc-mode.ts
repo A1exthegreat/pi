@@ -191,7 +191,7 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			// Hidden thinking label not supported in RPC mode - requires TUI message rendering access
 		},
 
-		setThinkingMode(_mode: "show" | "collapsed" | "expanded" | undefined): void {
+		setThinkingMode(_mode: "show" | "collapsed" | undefined): void {
 			// Thinking mode not supported in RPC mode - requires TUI message rendering access
 		},
 

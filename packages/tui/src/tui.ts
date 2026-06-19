@@ -295,6 +295,9 @@ export class TUI extends Container {
 	// Whether the viewport should auto-track to the bottom when new content arrives.
 	// Set to false when the user manually scrolls up; reset to true when they scroll to bottom.
 	private autoScroll = true;
+	// When true, the next doRender() performs a full re-render without clearing
+	// the terminal scrollback buffer. Set by requestRender(true) for session switches.
+	private _forceFullRender = false;
 
 	// Overlay stack for modal components rendered on top of base content
 	private focusOrderCounter = 0;
@@ -711,8 +714,6 @@ export class TUI extends Container {
 	requestRender(force = false): void {
 		if (force) {
 			this.previousLines = [];
-			this.previousWidth = -1; // -1 triggers widthChanged, forcing a full clear
-			this.previousHeight = -1; // -1 triggers heightChanged, forcing a full clear
 			this.cursorRow = 0;
 			this.hardwareCursorRow = 0;
 			this.maxLinesRendered = 0;
@@ -720,6 +721,7 @@ export class TUI extends Container {
 			this.lastRenderedScrollOffset = 0;
 			this.scrollOffset = 0;
 			this.autoScroll = true;
+			this._forceFullRender = true;
 			if (this.renderTimer) {
 				clearTimeout(this.renderTimer);
 				this.renderTimer = undefined;
@@ -1294,6 +1296,16 @@ export class TUI extends Container {
 			const msg = `[${new Date().toISOString()}] fullRender: ${reason} (prev=${this.previousLines.length}, new=${newLines.length}, height=${height})\n`;
 			fs.appendFileSync(logPath, msg);
 		};
+
+		// Force full re-render without clearing terminal scrollback.
+		// Used by requestRender(true) for session switches to reset the TUI
+		// viewport state while preserving native terminal scrollback.
+		if (this._forceFullRender) {
+			this._forceFullRender = false;
+			logRedraw("force full render (preserve scrollback)");
+			fullRender(false);
+			return;
+		}
 
 		// First render - just output everything without clearing (assumes clean screen)
 		if (this.previousLines.length === 0 && !widthChanged && !heightChanged) {

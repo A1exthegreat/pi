@@ -1641,16 +1641,14 @@ export class InteractiveMode {
 
 	/**
 	 * Set the thinking block display mode from extension.
-	 * @param mode - "show" to display directly, "collapsed" for expandable label, "expanded" to show content, undefined to restore default
+	 * @param mode - "show" to display directly, "collapsed" for expandable label, undefined to restore default
 	 */
-	public setThinkingModeFromExtension(mode: "show" | "collapsed" | "expanded" | undefined): void {
+	public setThinkingModeFromExtension(mode: "show" | "collapsed" | undefined): void {
 		if (mode === undefined) {
-			// Restore to default (show mode = not hidden, not expanded)
 			mode = "show";
 		}
 
 		const wasHidden = this.hideThinkingBlock;
-		const wasExpanded = this.thinkingExpanded;
 
 		if (mode === "show") {
 			this.hideThinkingBlock = false;
@@ -1658,13 +1656,10 @@ export class InteractiveMode {
 		} else if (mode === "collapsed") {
 			this.hideThinkingBlock = true;
 			this.thinkingExpanded = false;
-		} else if (mode === "expanded") {
-			this.hideThinkingBlock = true;
-			this.thinkingExpanded = true;
 		}
 
 		// Only update components if state actually changed
-		if (wasHidden !== this.hideThinkingBlock || wasExpanded !== this.thinkingExpanded) {
+		if (wasHidden !== this.hideThinkingBlock) {
 			this.applyThinkingModeToComponents();
 			this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
 			this.ui.requestRender();
@@ -3552,45 +3547,45 @@ export class InteractiveMode {
 	}
 
 	private toggleThinkingBlockVisibility(): void {
-		// Cycle through 3 states: show -> collapsed -> expanded -> collapsed...
+		// Cycle through 2 states: show <-> collapsed
 		if (!this.hideThinkingBlock) {
+			// Currently showing -> collapse
 			this.hideThinkingBlock = true;
 			this.thinkingExpanded = false;
 			this.showStatus("Thinking: collapsed (click [+] or Ctrl+T to expand)");
 		} else if (this.thinkingExpanded) {
+			// Currently expanded -> collapse back
 			this.thinkingExpanded = false;
 			this.showStatus("Thinking: collapsed");
 		} else {
+			// Currently collapsed -> expand
 			this.thinkingExpanded = true;
 			this.showStatus("Thinking: expanded (Ctrl+T to collapse)");
 		}
 
-		// Update components
+		// Update all existing assistant message components in-place (no rebuild)
 		for (const child of this.chatContainer.children) {
 			if (child instanceof AssistantMessageComponent) {
 				child.setHideThinkingBlock(this.hideThinkingBlock);
-				if (this.thinkingExpanded) {
+				if (this.thinkingExpanded && !child.isThinkingExpanded()) {
 					child.toggleThinkingExpand();
-				} else if (child.isThinkingExpanded()) {
+				} else if (!this.thinkingExpanded && child.isThinkingExpanded()) {
 					child.toggleThinkingExpand();
 				}
 			}
 		}
 
-		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
-		this.chatContainer.clear();
-		this.rebuildChatFromMessages(true);
-
-		// If streaming, re-add with updated state
+		// Update streaming component
 		if (this.streamingComponent && this.streamingMessage) {
 			this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
-			if (this.thinkingExpanded) {
+			if (this.thinkingExpanded && !this.streamingComponent.isThinkingExpanded()) {
+				this.streamingComponent.toggleThinkingExpand();
+			} else if (!this.thinkingExpanded && this.streamingComponent.isThinkingExpanded()) {
 				this.streamingComponent.toggleThinkingExpand();
 			}
-			this.streamingComponent.updateContent(this.streamingMessage);
-			this.chatContainer.addChild(this.streamingComponent);
 		}
 
+		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
 		this.ui.requestRender();
 	}
 
