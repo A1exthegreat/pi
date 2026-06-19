@@ -5267,6 +5267,12 @@ export class InteractiveMode {
 		}
 
 		this.bashComponent = undefined;
+
+		// Ensure status container is clean after bash if agent is not streaming.
+		// Stale loader from a previous agent run could otherwise persist across renders.
+		if (!this.session.isStreaming && this.loadingAnimation) {
+			this.stopWorkingLoader();
+		}
 		this.ui.requestRender();
 	}
 
