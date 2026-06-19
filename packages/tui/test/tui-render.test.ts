@@ -696,4 +696,40 @@ describe("TUI scroll offset", () => {
 
 		tui.stop();
 	});
+
+	it("requestRender(true) resets scroll state", async () => {
+		const terminal = new LoggingVirtualTerminal(30, 8);
+		const tui = new TUI(terminal);
+		const comp = new TestComponent();
+		tui.addChild(comp);
+		comp.lines = Array.from({ length: 25 }, (_, i) => `Line ${i}`);
+		tui.start();
+		await terminal.waitForRender();
+
+		// Scroll up to create non-zero scroll state
+		tui.scrollUp(10);
+		await terminal.waitForRender();
+		assert.ok(tui.isScrolled());
+		assert.strictEqual(tui.getScrollOffset(), 10);
+
+		// Simulate a session switch: force-reset the TUI
+		tui.requestRender(true);
+		await terminal.waitForRender();
+
+		// After force render, scroll state should be fully reset
+		assert.ok(!tui.isScrolled(), "should not be scrolled after force render");
+		assert.strictEqual(tui.getScrollOffset(), 0, "scrollOffset should be 0");
+
+		// Scrolling should still work after the reset
+		tui.scrollUp(5);
+		await terminal.waitForRender();
+		assert.ok(tui.isScrolled(), "scrollUp should work after force render");
+		assert.strictEqual(tui.getScrollOffset(), 5);
+
+		tui.scrollToBottom();
+		await terminal.waitForRender();
+		assert.ok(!tui.isScrolled(), "scrollToBottom should work after force render");
+
+		tui.stop();
+	});
 });
