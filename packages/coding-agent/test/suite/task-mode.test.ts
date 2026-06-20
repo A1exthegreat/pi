@@ -333,6 +333,59 @@ describe("task-mode", () => {
 			expect(userMessages[6]).toContain("summary");
 		});
 
+		it("execution phase sends autonomous step prompts in correct order", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			const steps = ["Setup project", "Write feature"];
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(steps)),
+				fauxAssistantMessage("setup done"),
+				fauxAssistantMessage("feature done"),
+				fauxAssistantMessage("summary"),
+			]);
+
+			await runTaskMode(runtime, {
+				task: "Build feature",
+				checkCommand: "make test",
+				maxRetries: 0,
+			});
+
+			const userMessages = runtime.session.messages
+				.filter((m) => m.role === "user")
+				.map((m) => {
+					const content = m.content;
+					if (typeof content === "string") return content;
+					if (Array.isArray(content)) {
+						return content
+							.filter((p): p is { type: "text"; text: string } => p.type === "text")
+							.map((p) => p.text)
+							.join("");
+					}
+					return "";
+				});
+
+			// Step prompts should appear in order
+			expect(userMessages[1]).toContain("Step 1/2: Setup project: Setup project");
+			expect(userMessages[2]).toContain("Step 2/2: Write feature: Write feature");
+
+			// Each step prompt must include:
+			// - Autonomous execution directive
+			// - Check command
+			const step1 = userMessages[1];
+			expect(step1).toContain("Execute this step autonomously");
+			expect(step1).toContain("Check command: make test");
+
+			const step2 = userMessages[2];
+			expect(step2).toContain("Execute this step autonomously");
+			expect(step2).toContain("Check command: make test");
+
+			// No user confirmation messages should appear between steps
+			// (task mode is autonomous, unlike plan mode which asks Y/n)
+			const allUserText = userMessages.join(" ");
+			expect(allUserText).not.toContain("[Y/n]");
+			expect(allUserText).not.toContain("Proceed");
+		});
+
 		it("fails step gracefully and continues to next step", async () => {
 			const { runtime, faux } = await createTaskRuntime();
 
