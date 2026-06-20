@@ -64,21 +64,9 @@
 				"node": ">=6.9.0"
 			}
 		},
-		"node_modules/@earendil-works/pi-agent-core": {
-			"resolved": "https://registry.npmjs.org/@earendil-works/pi-agent-core/-/pi-agent-core-undefined.tgz",
-			"license": "MIT",
-			"dependencies": {
-				"@earendil-works/pi-ai": "^0.78.1",
-				"ignore": "7.0.5",
-				"typebox": "1.1.38",
-				"yaml": "2.9.0"
-			},
-			"engines": {
-				"node": ">=22.19.0"
-			}
-		},
 		"node_modules/@earendil-works/pi-ai": {
-			"resolved": "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-undefined.tgz",
+			"version": "0.78.1",
+			"resolved": "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-0.78.1.tgz",
 			"license": "MIT",
 			"dependencies": {
 				"@anthropic-ai/sdk": "0.91.1",
@@ -88,17 +76,6 @@
 				"openai": "6.26.0",
 				"partial-json": "0.1.7",
 				"typebox": "1.1.38"
-			},
-			"engines": {
-				"node": ">=22.19.0"
-			}
-		},
-		"node_modules/@earendil-works/pi-tui": {
-			"resolved": "https://registry.npmjs.org/@earendil-works/pi-tui/-/pi-tui-undefined.tgz",
-			"license": "MIT",
-			"dependencies": {
-				"get-east-asian-width": "1.6.0",
-				"marked": "15.0.12"
 			},
 			"engines": {
 				"node": ">=22.19.0"
@@ -1115,6 +1092,34 @@
 			},
 			"funding": {
 				"url": "https://github.com/sponsors/eemeli"
+			}
+		},
+		"packages/coding-agent/node_modules/@earendil-works/pi-agent-core": {
+			"version": "0.78.1",
+			"resolved": "https://registry.npmjs.org/@earendil-works/pi-agent-core/-/pi-agent-core-0.78.1.tgz",
+			"integrity": "sha512-oPwVRkkAvyKPWyM7E4k+EaTNmynbYn7ZLG/LBh9BUnMNb2gvpMp+VQ420R6JCJ20uogSqrHnWTyosSa/rU8lVw==",
+			"license": "MIT",
+			"dependencies": {
+				"@earendil-works/pi-ai": "^0.78.1",
+				"ignore": "7.0.5",
+				"typebox": "1.1.38",
+				"yaml": "2.9.0"
+			},
+			"engines": {
+				"node": ">=22.19.0"
+			}
+		},
+		"packages/coding-agent/node_modules/@earendil-works/pi-tui": {
+			"version": "0.78.1",
+			"resolved": "https://registry.npmjs.org/@earendil-works/pi-tui/-/pi-tui-0.78.1.tgz",
+			"integrity": "sha512-07GVQo/38a0yvIPlWDr3RJn1B8gk3ZuIX9h2oIQ+Biyu3JN0KppWmgWHfaWRydQgse5JtC++KDw5MWaIRnV0mw==",
+			"license": "MIT",
+			"dependencies": {
+				"get-east-asian-width": "1.6.0",
+				"marked": "15.0.12"
+			},
+			"engines": {
+				"node": ">=22.19.0"
 			}
 		}
 	}
