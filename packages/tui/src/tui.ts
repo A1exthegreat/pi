@@ -1267,7 +1267,7 @@ export class TUI extends Container {
 			this.cursorRow = Math.max(0, newLines.length - 1);
 			this.hardwareCursorRow = Math.max(0, newLines.length - 1);
 			this.maxLinesRendered = newLines.length;
-			this.previousViewportTop = 0;
+			this.previousViewportTop = this.computeViewportTop(newLines.length, height);
 			this.positionHardwareCursor(cursorPos, newLines.length);
 			this.previousLines = newLines;
 			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
@@ -1616,6 +1616,17 @@ export class TUI extends Container {
 		this.previousViewportTop = this.computeViewportTop(newLines.length, height);
 		this.lastRenderedScrollOffset = this.scrollOffset;
 
+		// Defensive: clamp hardwareCursorRow to the visible viewport range.
+		// If viewport tracking drifts (e.g. after flushAllLines), hardwareCursorRow
+		// can land outside [previousViewportTop, previousViewportTop + height - 1],
+		// causing positionHardwareCursor to issue off-screen movements.
+		const viewBottom = this.previousViewportTop + height - 1;
+		if (this.hardwareCursorRow < this.previousViewportTop) {
+			this.hardwareCursorRow = this.previousViewportTop;
+		} else if (this.hardwareCursorRow > viewBottom) {
+			this.hardwareCursorRow = viewBottom;
+		}
+
 		// Position hardware cursor for IME
 		this.positionHardwareCursor(cursorPos, newLines.length);
 
@@ -1640,8 +1651,13 @@ export class TUI extends Container {
 		const targetRow = Math.max(0, Math.min(cursorPos.row, totalLines - 1));
 		const targetCol = Math.max(0, cursorPos.col);
 
-		// Move cursor from current position to target
-		const rowDelta = targetRow - this.hardwareCursorRow;
+		// Move cursor from current position to target.
+		// Only move within the visible viewport; if the target is outside,
+		// clamp the movement to stay on-screen and avoid scrolling the terminal.
+		const viewportTop = this.computeViewportTop(totalLines, this.terminal.rows);
+		const viewportBottom = viewportTop + this.terminal.rows - 1;
+		const safeTarget = Math.max(viewportTop, Math.min(targetRow, viewportBottom));
+		const rowDelta = safeTarget - this.hardwareCursorRow;
 		let buffer = "";
 		if (rowDelta > 0) {
 			buffer += `\x1b[${rowDelta}B`; // Move down
@@ -1655,7 +1671,7 @@ export class TUI extends Container {
 			this.terminal.write(buffer);
 		}
 
-		this.hardwareCursorRow = targetRow;
+		this.hardwareCursorRow = safeTarget;
 		if (this.showHardwareCursor) {
 			this.terminal.showCursor();
 		} else {
