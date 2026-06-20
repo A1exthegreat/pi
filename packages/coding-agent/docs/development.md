@@ -1,11 +1,11 @@
 # Development
 
-See [AGENTS.md](https://github.com/A1exthegreat/pi/blob/main/AGENTS.md) for additional guidelines.
+See [AGENTS.md](https://github.com/earendil-works/pi/blob/main/AGENTS.md) for additional guidelines.
 
 ## Setup
 
 ```bash
-git clone https://github.com/A1exthegreat/pi
+git clone https://github.com/earendil-works/pi
 cd pi
 npm install --ignore-scripts
 npm run build

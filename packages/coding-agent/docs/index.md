@@ -15,7 +15,7 @@ npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 On Linux or macOS, you can also build from source:
 
 ```bash
-git clone https://github.com/A1exthegreat/pi
+git clone https://github.com/earendil-works/pi
 cd pi
 npm install --ignore-scripts
 npm run build
