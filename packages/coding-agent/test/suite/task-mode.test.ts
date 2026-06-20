@@ -471,5 +471,84 @@ describe("task-mode", () => {
 			const userCount = runtime.session.messages.filter((m) => m.role === "user").length;
 			expect(userCount).toBe(5); // task + 3 steps + summary
 		});
+
+		it("recovers on retry: step fails once then succeeds", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			// 2-step plan, step 1 fails on attempt 0 but succeeds on retry (attempt 1)
+			// maxRetries=1 means 2 total attempts: 0 and 1
+			//
+			// Message consumption per failed attempt:
+			//   1 from step prompt (error)
+			//   1 from retry prompt (unchecked by bug)
+			// Followed by: 1 from step prompt (success) on next attempt
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(["Step 1", "Step 2"])),
+				// Step 1, attempt 0: error
+				fauxAssistantMessage("Failed!", {
+					stopReason: "error",
+					errorMessage: "Build failure",
+				}),
+				// Step 1, attempt 0: retry prompt (result unchecked by existing bug)
+				fauxAssistantMessage("ignored retry response"),
+				// Step 1, attempt 1: success
+				fauxAssistantMessage("Step 1 done after fix."),
+				// Step 2: success
+				fauxAssistantMessage("Step 2 done."),
+				// Summary
+				fauxAssistantMessage("Complete after retry."),
+			]);
+
+			const exitCode = await runTaskMode(runtime, {
+				task: "Task needing retry",
+				maxRetries: 1,
+			});
+
+			// Should succeed because retry recovered
+			expect(exitCode).toBe(0);
+
+			// Step 1 consumed 3 prompts (step + retry + re-step), step 2 consumed 1, summary 1
+			// Plus plan task = 1 task + 4 step prompts + 1 summary = 6 user messages
+			const userCount = runtime.session.messages.filter((m) => m.role === "user").length;
+			expect(userCount).toBe(6);
+		});
+
+		it("exhausts all retries then continues to next step", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			// 2-step plan, step 1 fails all 3 attempts (maxRetries=2)
+			// attempt 0: error + retry prompt (2 responses)
+			// attempt 1: error + retry prompt (2 responses)
+			// attempt 2: error only (no retry, attempt == maxRetries) (1 response)
+			// Then step 2 succeeds, then summary
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(["Step 1", "Step 2"])),
+				// Step 1, attempt 0
+				fauxAssistantMessage("Failed 1", { stopReason: "error", errorMessage: "E1" }),
+				fauxAssistantMessage("ignored 1"),
+				// Step 1, attempt 1
+				fauxAssistantMessage("Failed 2", { stopReason: "error", errorMessage: "E2" }),
+				fauxAssistantMessage("ignored 2"),
+				// Step 1, attempt 2 (last attempt, no retry prompt)
+				fauxAssistantMessage("Failed 3", { stopReason: "error", errorMessage: "E3" }),
+				// Step 2: success
+				fauxAssistantMessage("Step 2 done."),
+				// Summary
+				fauxAssistantMessage("Partial after max retries."),
+			]);
+
+			const exitCode = await runTaskMode(runtime, {
+				task: "Task exceeding retries",
+				maxRetries: 2,
+			});
+
+			// Should return 1 because step 1 exhausted all retries
+			expect(exitCode).toBe(1);
+
+			// Step 1 consumed 5 prompts (error+retry+error+retry+error), step 2 1, summary 1
+			// Plus plan task = 1 task + 6 step-related + 1 summary = 8 user messages
+			const userCount = runtime.session.messages.filter((m) => m.role === "user").length;
+			expect(userCount).toBe(8);
+		});
 	});
 });
