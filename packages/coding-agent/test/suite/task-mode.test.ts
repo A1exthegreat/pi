@@ -285,6 +285,54 @@ describe("task-mode", () => {
 			expect(userMessages).toContain("Additional context for summary");
 		});
 
+		it("plan phase generates correct step count and transitions to execution", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			// 5-step plan
+			const steps = ["Init", "Config", "Implement", "Test", "Deploy"];
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(steps)),
+				fauxAssistantMessage("1 done"),
+				fauxAssistantMessage("2 done"),
+				fauxAssistantMessage("3 done"),
+				fauxAssistantMessage("4 done"),
+				fauxAssistantMessage("5 done"),
+				fauxAssistantMessage("All done summary."),
+			]);
+
+			const exitCode = await runTaskMode(runtime, {
+				task: "Big project",
+				maxRetries: 0,
+			});
+
+			expect(exitCode).toBe(0);
+
+			const userMessages = runtime.session.messages
+				.filter((m) => m.role === "user")
+				.map((m) => {
+					const content = m.content;
+					if (typeof content === "string") return content;
+					if (Array.isArray(content)) {
+						return content
+							.filter((p): p is { type: "text"; text: string } => p.type === "text")
+							.map((p) => p.text)
+							.join("");
+					}
+					return "";
+				});
+
+			// task + 5 step prompts + 1 summary = 7 user messages
+			expect(userMessages).toHaveLength(7);
+
+			// Verify step numbering: 1/5 through 5/5
+			expect(userMessages[1]).toContain("Step 1/5");
+			expect(userMessages[2]).toContain("Step 2/5");
+			expect(userMessages[3]).toContain("Step 3/5");
+			expect(userMessages[4]).toContain("Step 4/5");
+			expect(userMessages[5]).toContain("Step 5/5");
+			expect(userMessages[6]).toContain("summary");
+		});
+
 		it("fails step gracefully and continues to next step", async () => {
 			const { runtime, faux } = await createTaskRuntime();
 
@@ -293,7 +341,6 @@ describe("task-mode", () => {
 				fauxAssistantMessage(planResponse(["Step 1", "Step 2", "Step 3"])),
 				fauxAssistantMessage("Step 1 done."), // Step 1: success
 				fauxAssistantMessage("Failed!", {
-					type: "assistant",
 					stopReason: "error",
 					errorMessage: "Something went wrong",
 				}),
