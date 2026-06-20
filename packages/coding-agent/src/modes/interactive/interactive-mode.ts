@@ -2847,6 +2847,8 @@ export class InteractiveMode {
 					this.streamingMessage = undefined;
 				}
 				this.pendingTools.clear();
+				this.pendingMessagesContainer.clear();
+				this.pendingBashComponents = [];
 
 				await this.checkShutdownRequested();
 
