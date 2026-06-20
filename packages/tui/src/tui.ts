@@ -1412,6 +1412,20 @@ export class TUI extends Container {
 			return;
 		}
 
+		// Detect viewport shift due to content size change.
+		// When the viewport top changes, unchanged lines appear at different screen
+		// positions. Differential rendering can't handle this because it maps content
+		// indices through the OLD viewport to compute screen movements.
+		// Note: some terminals (e.g. xterm.js) may handle the overflow gracefully by
+		// clamping cursor movements, but real terminals may leave stale content.
+		const newViewportTop = this.computeViewportTop(newLines.length, height);
+		if (newViewportTop !== prevViewportTop) {
+			logRedraw(`viewport shifted due to content change (${prevViewportTop} -> ${newViewportTop})`);
+			this.terminal.write("\x1b[2J\x1b[H");
+			fullRender(false);
+			return;
+		}
+
 		// All changes are in deleted lines (nothing to render, just clear)
 		if (firstChanged >= newLines.length) {
 			if (this.previousLines.length > newLines.length) {

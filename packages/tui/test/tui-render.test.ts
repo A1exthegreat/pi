@@ -602,6 +602,60 @@ describe("TUI differential rendering", () => {
 
 		tui.stop();
 	});
+
+	it("full re-renders when middle component removal shifts the viewport", async () => {
+		// Regression: removing a large middle component (e.g. streaming output
+		// between chat and footer) shrinks total lines so the viewport top changes.
+		// When firstChanged >= prevViewportTop, the existing guard doesn't catch it
+		// and the viewport-shift detection is needed. This requires height >
+		// streaming.length + footer.length so the first changed line falls beyond
+		// the old viewport top.
+		const height = 25;
+		const terminal = new VirtualTerminal(40, height);
+		const tui = new TUI(terminal);
+		const chat = new TestComponent();
+		const streaming = new TestComponent();
+		const footer = new TestComponent();
+		tui.addChild(chat);
+		tui.addChild(streaming);
+		tui.addChild(footer);
+
+		// 50 chat + 20 streaming + 2 footer = 72 lines, height 25
+		// prevViewportTop = 72 - 25 = 47
+		// firstChanged = 50 (streaming removal) > 47 → existing check misses it
+		// newViewportTop = 52 - 25 = 27 ≠ 47 → viewport-shift check catches it
+		chat.lines = Array.from({ length: 50 }, (_, i) => `Chat ${i}`);
+		streaming.lines = Array.from({ length: 20 }, (_, i) => `Stream ${i}`);
+		footer.lines = ["~/project (main)", "↑14k ↓355 model-name"];
+		tui.start();
+		await terminal.waitForRender();
+
+		let viewport = terminal.getViewport();
+		assert.ok(viewport[height - 1]?.includes("model-name"), `Footer at bottom initially: ${viewport[height - 1]}`);
+
+		// Remove streaming component: 50 + 0 + 2 = 52 lines
+		streaming.lines = [];
+		tui.requestRender();
+		await terminal.waitForRender();
+
+		viewport = terminal.getViewport();
+
+		for (let i = 0; i < height; i++) {
+			const line = viewport[i] ?? "";
+			assert.ok(!line.includes("Stream"), `Stale streaming content at row ${i}: "${line}"`);
+		}
+
+		assert.ok(
+			viewport.some((l) => l?.includes("model-name")),
+			"Footer visible in viewport",
+		);
+		assert.ok(
+			viewport.some((l) => l?.includes("Chat")),
+			"Chat content visible",
+		);
+
+		tui.stop();
+	});
 });
 
 describe("TUI scroll offset", () => {
