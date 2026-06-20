@@ -386,6 +386,64 @@ describe("task-mode", () => {
 			expect(allUserText).not.toContain("Proceed");
 		});
 
+		it("generates summary after all steps complete", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			const summaryText = "All steps completed: created files, updated imports, tests pass.";
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(["Do work"])),
+				fauxAssistantMessage("work done"),
+				fauxAssistantMessage(summaryText),
+			]);
+
+			await runTaskMode(runtime, {
+				task: "Simple work",
+				maxRetries: 0,
+			});
+
+			const userMessages = runtime.session.messages
+				.filter((m) => m.role === "user")
+				.map((m) => {
+					const content = m.content;
+					if (typeof content === "string") return content;
+					if (Array.isArray(content)) {
+						return content
+							.filter((p): p is { type: "text"; text: string } => p.type === "text")
+							.map((p) => p.text)
+							.join("");
+					}
+					return "";
+				});
+
+			const assistantMessages = runtime.session.messages
+				.filter((m) => m.role === "assistant")
+				.map((m) => {
+					const content = m.content;
+					if (typeof content === "string") return content;
+					if (Array.isArray(content)) {
+						return content
+							.filter((p): p is { type: "text"; text: string } => p.type === "text")
+							.map((p) => p.text)
+							.join("");
+					}
+					return "";
+				});
+
+			// Last user message should be the summary prompt
+			const lastUserMsg = userMessages[userMessages.length - 1];
+			expect(lastUserMsg).toContain("provide a summary");
+			expect(lastUserMsg).toContain("what was accomplished");
+
+			// Last assistant message should be the summary response
+			const lastAssistantMsg = assistantMessages[assistantMessages.length - 1];
+			expect(lastAssistantMsg).toBe(summaryText);
+
+			// Summary must come after all step prompts
+			const summaryIdx = userMessages.findIndex((m) => m.includes("summary"));
+			const firstStepIdx = userMessages.findIndex((m) => m.includes("Step "));
+			expect(summaryIdx).toBeGreaterThan(firstStepIdx);
+		});
+
 		it("fails step gracefully and continues to next step", async () => {
 			const { runtime, faux } = await createTaskRuntime();
 
