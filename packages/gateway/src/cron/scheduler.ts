@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AgentSessionHandle } from "../agent-session.ts";
 import type { DeliveryRouter } from "../delivery.ts";
@@ -34,7 +34,7 @@ export class CronScheduler {
 
 		const intervalMs = this.config.tickIntervalMs ?? 60000;
 		this.timer = setInterval(() => {
-			this.tick().catch((err) => {
+			this.tick().catch((_err) => {
 				// Log tick errors but don't crash the scheduler
 			});
 		}, intervalMs);
@@ -96,7 +96,6 @@ export class CronScheduler {
 	// ── Job execution ──────────────────────────────────────────────────
 
 	private async executeJob(job: CronJob): Promise<void> {
-		const startTime = Date.now();
 		let output: string | null = null;
 		let error: string | undefined;
 
@@ -204,6 +203,6 @@ function summarizeJobFailure(job: CronJob, error: string): string {
 	}
 
 	// Truncate long errors
-	const short = error.length > 200 ? error.slice(0, 200) + "..." : error;
+	const short = error.length > 200 ? `${error.slice(0, 200)}...` : error;
 	return `⚠️ Cron "${name}" failed: ${short}`;
 }

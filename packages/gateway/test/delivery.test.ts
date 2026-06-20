@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { DeliveryRouter } from "../src/delivery.ts";
-import type { InboundMessage } from "../src/types.ts";
 
 describe("DeliveryRouter", () => {
 	it("should route to source chat when target is 'origin'", async () => {

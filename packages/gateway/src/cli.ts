@@ -13,7 +13,6 @@ import { resolve } from "node:path";
 import { createAgentSessionHandle } from "./agent-session.ts";
 import { loadGatewayConfig } from "./config.ts";
 import { JobStore } from "./cron/jobs.ts";
-import { DeliveryRouter } from "./delivery.ts";
 import { GatewayRunner } from "./runner.ts";
 
 // ── Argument parsing ────────────────────────────────────────────────────
@@ -183,7 +182,6 @@ async function runSingleCronJob(configPath: string, jobId: string, args: ParsedA
 
 	// Create agent
 	const agent = await createAgentSessionHandle(config);
-	const router = new DeliveryRouter();
 
 	let output = "";
 	const unsubscribe = agent.onOutput((event) => {

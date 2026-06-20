@@ -11,18 +11,16 @@
  * - Interactive card button-click events
  */
 
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import type { FeishuConfig, InboundMessage, SessionSource } from "../types.ts";
-import { BasePlatformAdapter, type DedupStore, messageDeduplicator } from "./base.ts";
+import type { FeishuConfig, InboundMessage } from "../types.ts";
+import { BasePlatformAdapter, messageDeduplicator } from "./base.ts";
 
 // ── Constants ────────────────────────────────────────────────────────────
 
 const FEISHU_DOMAIN = "https://open.feishu.cn";
 const LARK_DOMAIN = "https://open.larksuite.com";
-const TOKEN_TTL_SECONDS = 7200; // 2 hours
 const TOKEN_REFRESH_MARGIN_SECONDS = 300; // Refresh 5 min before expiry
 const DEDUP_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const WEBHOOK_BODY_LIMIT = 1 * 1024 * 1024; // 1 MB
@@ -234,6 +232,7 @@ export class FeishuAdapter extends BasePlatformAdapter {
 		const { default: WebSocket } = await import("ws");
 		const token = await this.ensureToken();
 		const wsUrl = `${this.domainUrl.replace("https://", "wss://")}/open-apis/ws?token=${token}`;
+		console.log("[Feishu] Connecting to WebSocket:", wsUrl.slice(0, 80) + "...");
 
 		const connect = () => {
 			if (!this.shouldReconnect) return;
@@ -241,14 +240,16 @@ export class FeishuAdapter extends BasePlatformAdapter {
 			this.ws = new WebSocket(wsUrl);
 
 			this.ws.on("open", () => {
-				// Connection established, events will arrive
+				console.log("[Feishu] WebSocket connected");
 			});
 
 			this.ws.on("message", (raw: Buffer) => {
+				console.log("[Feishu] WebSocket message received:", raw.toString().slice(0, 200));
 				this.handleWebSocketMessage(raw);
 			});
 
-			this.ws.on("close", (code, reason) => {
+			this.ws.on("close", (code, _reason) => {
+				console.log(`[Feishu] WebSocket closed: code=${code}`);
 				this.ws = null;
 				if (this.shouldReconnect) {
 					const delay = Math.min(WS_RECONNECT_DELAY_MS * 2, 300000);
@@ -257,6 +258,7 @@ export class FeishuAdapter extends BasePlatformAdapter {
 			});
 
 			this.ws.on("error", (err) => {
+				console.log("[Feishu] WebSocket error:", err.message);
 				// Error will trigger close event, which handles reconnect
 			});
 		};

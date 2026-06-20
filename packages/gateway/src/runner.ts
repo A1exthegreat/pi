@@ -99,6 +99,7 @@ export class GatewayRunner {
 			const adapter = new FeishuAdapter(config);
 
 			adapter.onMessage(async (msg: InboundMessage) => {
+				log(`[DEBUG] Message received: ${msg.text.slice(0, 50)}`);
 				await this.handleInboundMessage(msg);
 			});
 
@@ -163,7 +164,10 @@ export class GatewayRunner {
 	// ── Message handling ────────────────────────────────────────────────
 
 	private async handleInboundMessage(msg: InboundMessage): Promise<void> {
-		if (!this.agent) return;
+		if (!this.agent) {
+			log("[DEBUG] No agent available");
+			return;
+		}
 
 		log(
 			`<${msg.source.platform}:${msg.source.chatId}>` +
@@ -184,9 +188,12 @@ export class GatewayRunner {
 			const promptText = context ? `${context}\n\n${msg.text}` : msg.text;
 
 			if (this.agent.isBusy()) {
+				log("[DEBUG] Agent busy, steering message");
 				await this.agent.steer(promptText);
 			} else {
+				log("[DEBUG] Agent idle, prompting");
 				await this.agent.prompt(promptText, msg.images.length > 0 ? msg.images : undefined);
+				log("[DEBUG] Prompt completed");
 			}
 		} catch (err) {
 			log("Agent prompt error:", err);

@@ -1,4 +1,3 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
 
 // ── Platform identity ────────────────────────────────────────────────────
@@ -240,7 +239,7 @@ export type AgentOutputEvent =
 	| { type: "tool_start"; toolName: string }
 	| { type: "tool_delta"; delta: string }
 	| { type: "tool_end"; toolName: string; result: string }
-	| { type: "turn_end"; messages: AgentMessage[] }
+	| { type: "turn_end"; messages: Record<string, unknown>[] }
 	| { type: "error"; message: string };
 
 export type AgentOutputHandler = (event: AgentOutputEvent) => void | Promise<void>;

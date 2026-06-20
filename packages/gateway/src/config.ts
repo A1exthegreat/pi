@@ -104,7 +104,7 @@ function coerceCronConfig(raw: Record<string, unknown>): CronConfig {
 		enabled: raw.enabled !== false,
 		jobsDir: (raw.jobsDir as string) ?? "~/.pi/agent/gateway/cron/jobs",
 		outputDir: (raw.outputDir as string) ?? "~/.pi/agent/gateway/cron/output",
-		homeChannel: homeChannel && homeChannel.platform && homeChannel.target ? homeChannel : undefined,
+		homeChannel: homeChannel?.platform && homeChannel.target ? homeChannel : undefined,
 		tickIntervalMs: (raw.tickIntervalMs as number) ?? 60000,
 		maxConcurrency: (raw.maxConcurrency as number) ?? 1,
 	};

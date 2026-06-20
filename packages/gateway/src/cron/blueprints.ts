@@ -1,4 +1,4 @@
-import type { AutomationBlueprint, BlueprintSlot } from "../types.ts";
+import type { AutomationBlueprint } from "../types.ts";
 
 // ── Weekday presets ──────────────────────────────────────────────────────
 

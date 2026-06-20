@@ -1,7 +1,6 @@
-import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AuthStorage, createAgentSession, ModelRegistry, SessionManager } from "@earendil-works/pi-coding-agent";
-import type { AgentOutputEvent, AgentOutputHandler, GatewayConfig, OutboundMessage } from "./types.ts";
+import type { AgentOutputHandler, GatewayConfig } from "./types.ts";
 
 // ── Agent session wrapper ────────────────────────────────────────────────
 
@@ -58,6 +57,13 @@ export async function createAgentSessionHandle(config: GatewayConfig): Promise<A
 		const model = models.find((m) => m.provider === config.model!.provider && m.id === config.model!.model);
 		if (model) {
 			await session.setModel(model);
+		} else {
+			const availableProviders = [...new Set(models.map((m) => m.provider))];
+			throw new Error(
+				`Model not found: ${config.model.provider}/${config.model.model}. ` +
+					`Available providers: ${availableProviders.join(", ")}. ` +
+					`Total available models: ${models.length}`,
+			);
 		}
 	}
 
@@ -144,7 +150,10 @@ function convertAndDispatch(event: AgentSessionEvent, handler: AgentOutputHandle
 			break;
 
 		case "turn_end":
-			handler({ type: "turn_end", messages: event.message ? [event.message] : [] });
+			handler({
+				type: "turn_end",
+				messages: event.message ? [event.message as unknown as Record<string, unknown>] : [],
+			});
 			break;
 
 		case "agent_end":

@@ -3,7 +3,6 @@ import type {
 	AgentOutputHandler,
 	DeliveryTarget,
 	HomeChannel,
-	OutboundMessage,
 	PlatformAdapter,
 	PlatformType,
 	SendResult,
@@ -111,8 +110,6 @@ export class DeliveryRouter {
 	 */
 	createStreamingHandler(target: DeliveryTarget | "origin", source?: SessionSource): AgentOutputHandler {
 		let accumulatedText = "";
-		let lastSentLength = 0;
-		const sendThreshold = 500; // Send updates every ~500 chars
 
 		return async (event: AgentOutputEvent) => {
 			switch (event.type) {
@@ -125,7 +122,6 @@ export class DeliveryRouter {
 						await this.route(accumulatedText.trim(), target, source);
 					}
 					accumulatedText = "";
-					lastSentLength = 0;
 					break;
 
 				case "tool_start":
