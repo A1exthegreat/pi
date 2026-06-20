@@ -550,5 +550,96 @@ describe("task-mode", () => {
 			const userCount = runtime.session.messages.filter((m) => m.role === "user").length;
 			expect(userCount).toBe(8);
 		});
+
+		it("all steps fail still produces summary with exit code 1", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			// 3-step plan, all fail, maxRetries=0 (no retries)
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(["A", "B", "C"])),
+				fauxAssistantMessage("Fail A", { stopReason: "error", errorMessage: "E" }),
+				fauxAssistantMessage("Fail B", { stopReason: "error", errorMessage: "E" }),
+				fauxAssistantMessage("Fail C", { stopReason: "error", errorMessage: "E" }),
+				fauxAssistantMessage("Summary despite failures."),
+			]);
+
+			const exitCode = await runTaskMode(runtime, {
+				task: "All steps fail",
+				maxRetries: 0,
+			});
+
+			expect(exitCode).toBe(1);
+
+			// All 3 steps should have been attempted
+			const stepPrompts = runtime.session.messages
+				.filter((m) => m.role === "user")
+				.filter((m) => {
+					const content = m.content;
+					if (typeof content === "string") return content.includes("Step ");
+					if (Array.isArray(content)) {
+						return content.some((p) => p.type === "text" && p.text.includes("Step "));
+					}
+					return false;
+				});
+			expect(stepPrompts).toHaveLength(3);
+
+			// Summary should still be generated
+			const hasSummary = runtime.session.messages
+				.filter((m) => m.role === "user")
+				.some((m) => {
+					const content = m.content;
+					if (typeof content === "string") return content.includes("summary");
+					if (Array.isArray(content)) return content.some((p) => p.type === "text" && p.text.includes("summary"));
+					return false;
+				});
+			expect(hasSummary).toBe(true);
+		});
+
+		it("handles plan response with only a single word step", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			faux.setResponses([
+				fauxAssistantMessage(planResponse(["X"])),
+				fauxAssistantMessage("done"),
+				fauxAssistantMessage("OK"),
+			]);
+
+			const exitCode = await runTaskMode(runtime, {
+				task: "Minimal",
+				maxRetries: 0,
+			});
+
+			expect(exitCode).toBe(0);
+
+			// The step prompt should reference the single-character step
+			const stepPrompt = runtime.session.messages
+				.filter((m) => m.role === "user")
+				.map((m) => {
+					if (typeof m.content === "string") return m.content;
+					if (Array.isArray(m.content))
+						return m.content
+							.filter((p): p is { type: "text"; text: string } => p.type === "text")
+							.map((p) => p.text)
+							.join("");
+					return "";
+				})
+				.find((t) => t.includes("Step 1/1"));
+			expect(stepPrompt).toBeDefined();
+			expect(stepPrompt).toContain("X: X");
+		});
+
+		it("handles plan with empty ## Plan section gracefully", async () => {
+			const { runtime, faux } = await createTaskRuntime();
+
+			// Plan section exists but has no steps
+			faux.setResponses([fauxAssistantMessage("## Plan\n\n\n## Risks")]);
+
+			const exitCode = await runTaskMode(runtime, {
+				task: "Empty plan",
+				maxRetries: 0,
+			});
+
+			expect(exitCode).toBe(1);
+		});
 	});
 });
