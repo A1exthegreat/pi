@@ -1017,7 +1017,10 @@ describe("TUI viewport overwrite during multi-phase streaming", () => {
 		// Footer should always be at the bottom
 		assert.ok(viewport[7]?.includes("footer"), `Footer visible at row 7: ${viewport[7]}`);
 		// Should show last cycle's content
-		assert.ok(viewport.some((l) => l.includes("Cycle 2")), `Last cycle visible: ${JSON.stringify(viewport)}`);
+		assert.ok(
+			viewport.some((l) => l.includes("Cycle 2")),
+			`Last cycle visible: ${JSON.stringify(viewport)}`,
+		);
 
 		tui.stop();
 	});
