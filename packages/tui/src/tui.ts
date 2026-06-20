@@ -6,32 +6,56 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
-import { getKeybindings } from "./keybindings.ts";
-import { isKeyRelease } from "./keys.ts";
+import { isKeyRelease, matchesKey } from "./keys.ts";
 import type { Terminal } from "./terminal.ts";
+import {
+	isOsc11BackgroundColorResponse,
+	parseOsc11BackgroundColor,
+	parseTerminalColorSchemeReport,
+	type RgbColor,
+	type TerminalColorScheme,
+} from "./terminal-colors.ts";
 import { deleteKittyImage, getCapabilities, isImageLine, setCellDimensions } from "./terminal-image.ts";
 import { extractSegments, normalizeTerminalOutput, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils.ts";
 
 const KITTY_SEQUENCE_PREFIX = "\x1b_G";
 
-function extractKittyImageIds(line: string): number[] {
+interface KittyImageHeader {
+	ids: number[];
+	rows: number;
+}
+
+function parseKittyImageHeader(line: string): KittyImageHeader | undefined {
 	const sequenceStart = line.indexOf(KITTY_SEQUENCE_PREFIX);
-	if (sequenceStart === -1) return [];
+	if (sequenceStart === -1) return undefined;
 
 	const paramsStart = sequenceStart + KITTY_SEQUENCE_PREFIX.length;
 	const paramsEnd = line.indexOf(";", paramsStart);
-	if (paramsEnd === -1) return [];
+	if (paramsEnd === -1) return undefined;
 
+	const ids: number[] = [];
+	let rows = 1;
 	const params = line.slice(paramsStart, paramsEnd);
 	for (const param of params.split(",")) {
 		const [key, value] = param.split("=", 2);
-		if (key !== "i" || value === undefined) continue;
-		const id = Number(value);
-		if (Number.isInteger(id) && id > 0 && id <= 0xffffffff) {
-			return [id];
+		if (value === undefined) continue;
+		const numberValue = Number(value);
+		if (!Number.isInteger(numberValue) || numberValue <= 0 || numberValue > 0xffffffff) continue;
+		if (key === "i") {
+			ids.push(numberValue);
+		} else if (key === "r") {
+			rows = numberValue;
 		}
 	}
-	return [];
+	return { ids, rows };
+}
+
+function extractKittyImageIds(line: string): number[] {
+	return parseKittyImageHeader(line)?.ids ?? [];
+}
+
+function extractKittyImageRows(line: string): number {
+	return parseKittyImageHeader(line)?.rows ?? 1;
 }
 
 /**
@@ -65,6 +89,11 @@ export interface Component {
 
 type InputListenerResult = { consume?: boolean; data?: string } | undefined;
 type InputListener = (data: string) => InputListenerResult;
+type PendingOsc11BackgroundQuery = {
+	settled: boolean;
+	resolve: ((rgb: RgbColor | undefined) => void) | undefined;
+	timer: NodeJS.Timeout | undefined;
+};
 
 /**
  * Interface for components that can receive focus and display a hardware cursor.
@@ -283,21 +312,13 @@ export class TUI extends Container {
 	private showHardwareCursor = process.env.PI_HARDWARE_CURSOR === "1";
 	private clearOnShrink = process.env.PI_CLEAR_ON_SHRINK === "1"; // Clear empty rows when content shrinks (default: off)
 	private maxLinesRendered = 0; // Track terminal's working area (max lines ever rendered)
-	private previousViewportTop = 0;
-	private lastRenderedScrollOffset = 0;
+	private previousViewportTop = 0; // Track previous viewport top for resize-aware cursor moves
 	private fullRedrawCount = 0;
 	private stopped = false;
-
-	// Scroll offset: number of lines the viewport is shifted above the bottom of content.
-	// When 0, the viewport is anchored to show the latest content (auto-scroll).
-	// When > 0, the viewport shows older content.
-	private scrollOffset = 0;
-	// Whether the viewport should auto-track to the bottom when new content arrives.
-	// Set to false when the user manually scrolls up; reset to true when they scroll to bottom.
-	private autoScroll = true;
-	// When true, the next doRender() performs a full re-render without clearing
-	// the terminal scrollback buffer. Set by requestRender(true) for session switches.
-	private _forceFullRender = false;
+	private pendingOsc11BackgroundReplies = 0;
+	private pendingOsc11BackgroundQueries: PendingOsc11BackgroundQuery[] = [];
+	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
+	private terminalColorSchemeNotificationsEnabled = false;
 
 	// Overlay stack for modal components rendered on top of base content
 	private focusOrderCounter = 0;
@@ -340,52 +361,6 @@ export class TUI extends Container {
 	 */
 	setClearOnShrink(enabled: boolean): void {
 		this.clearOnShrink = enabled;
-	}
-
-	/**
-	 * Scroll the viewport up by the given number of lines.
-	 * Sets autoScroll to false so new content won't force scroll-to-bottom.
-	 */
-	scrollUp(lines: number): void {
-		if (lines <= 0) return;
-		this.autoScroll = false;
-		this.scrollOffset += lines;
-		// Clamp: must not push content below the visible viewport
-		// The clamp will be applied in computeViewportTop during render
-		this.requestRender();
-	}
-
-	/**
-	 * Scroll the viewport down by the given number of lines.
-	 * When scrollOffset reaches 0, sets autoScroll back to true.
-	 */
-	scrollDown(lines: number): void {
-		if (lines <= 0) return;
-		this.scrollOffset = Math.max(0, this.scrollOffset - lines);
-		if (this.scrollOffset === 0) {
-			this.autoScroll = true;
-		}
-		this.requestRender();
-	}
-
-	/**
-	 * Scroll to the bottom of content (reset scroll offset).
-	 */
-	scrollToBottom(): void {
-		if (this.scrollOffset === 0 && this.autoScroll) return;
-		this.scrollOffset = 0;
-		this.autoScroll = true;
-		this.requestRender();
-	}
-
-	/** Whether the viewport is currently scrolled away from the bottom. */
-	isScrolled(): boolean {
-		return this.scrollOffset > 0;
-	}
-
-	/** Get the current scroll offset. */
-	getScrollOffset(): number {
-		return this.scrollOffset;
 	}
 
 	setFocus(component: Component | null): void {
@@ -664,6 +639,9 @@ export class TUI extends Container {
 			() => this.requestRender(),
 		);
 		this.terminal.hideCursor();
+		if (this.terminalColorSchemeNotificationsEnabled) {
+			this.terminal.write("\x1b[?2031h");
+		}
 		this.queryCellSize();
 		this.requestRender();
 	}
@@ -677,6 +655,23 @@ export class TUI extends Container {
 
 	removeInputListener(listener: InputListener): void {
 		this.inputListeners.delete(listener);
+	}
+
+	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void {
+		this.terminalColorSchemeListeners.add(listener);
+		return () => {
+			this.terminalColorSchemeListeners.delete(listener);
+		};
+	}
+
+	setTerminalColorSchemeNotifications(enabled: boolean): void {
+		if (this.terminalColorSchemeNotificationsEnabled === enabled) {
+			return;
+		}
+		this.terminalColorSchemeNotificationsEnabled = enabled;
+		if (!this.stopped) {
+			this.terminal.write(enabled ? "\x1b[?2031h" : "\x1b[?2031l");
+		}
 	}
 
 	private queryCellSize(): void {
@@ -694,6 +689,9 @@ export class TUI extends Container {
 		if (this.renderTimer) {
 			clearTimeout(this.renderTimer);
 			this.renderTimer = undefined;
+		}
+		if (this.terminalColorSchemeNotificationsEnabled) {
+			this.terminal.write("\x1b[?2031l");
 		}
 		// Move cursor to the end of the content to prevent overwriting/artifacts on exit
 		if (this.previousLines.length > 0) {
@@ -714,14 +712,12 @@ export class TUI extends Container {
 	requestRender(force = false): void {
 		if (force) {
 			this.previousLines = [];
+			this.previousWidth = -1; // -1 triggers widthChanged, forcing a full clear
+			this.previousHeight = -1; // -1 triggers heightChanged, forcing a full clear
 			this.cursorRow = 0;
 			this.hardwareCursorRow = 0;
 			this.maxLinesRendered = 0;
 			this.previousViewportTop = 0;
-			this.lastRenderedScrollOffset = 0;
-			this.scrollOffset = 0;
-			this.autoScroll = true;
-			this._forceFullRender = true;
 			if (this.renderTimer) {
 				clearTimeout(this.renderTimer);
 				this.renderTimer = undefined;
@@ -763,6 +759,13 @@ export class TUI extends Container {
 	}
 
 	private handleInput(data: string): void {
+		if (this.consumeOsc11BackgroundResponse(data)) {
+			return;
+		}
+		if (this.consumeTerminalColorSchemeReport(data)) {
+			return;
+		}
+
 		if (this.inputListeners.size > 0) {
 			let current = data;
 			for (const listener of this.inputListeners) {
@@ -785,8 +788,8 @@ export class TUI extends Container {
 			return;
 		}
 
-		// Global debug key handler
-		if (getKeybindings().matches(data, "tui.debug") && this.onDebug) {
+		// Global debug key handler (Shift+Ctrl+D)
+		if (matchesKey(data, "shift+ctrl+d") && this.onDebug) {
 			this.onDebug();
 			return;
 		}
@@ -829,6 +832,42 @@ export class TUI extends Container {
 			this.focusedComponent.handleInput(data);
 			this.requestRender();
 		}
+	}
+
+	private consumeOsc11BackgroundResponse(data: string): boolean {
+		if (this.pendingOsc11BackgroundReplies <= 0) {
+			return false;
+		}
+
+		if (!isOsc11BackgroundColorResponse(data)) {
+			return false;
+		}
+
+		const rgb = parseOsc11BackgroundColor(data);
+		this.pendingOsc11BackgroundReplies -= 1;
+		const query = this.pendingOsc11BackgroundQueries.shift();
+		if (query && !query.settled) {
+			query.settled = true;
+			if (query.timer) {
+				clearTimeout(query.timer);
+				query.timer = undefined;
+			}
+			query.resolve?.(rgb);
+			query.resolve = undefined;
+		}
+		return true;
+	}
+
+	private consumeTerminalColorSchemeReport(data: string): boolean {
+		const scheme = parseTerminalColorSchemeReport(data);
+		if (!scheme) {
+			return false;
+		}
+
+		for (const listener of this.terminalColorSchemeListeners) {
+			listener(scheme);
+		}
+		return true;
 	}
 
 	private consumeCellSizeResponse(data: string): boolean {
@@ -1032,7 +1071,7 @@ export class TUI extends Container {
 			result.push("");
 		}
 
-		const viewportStart = this.computeViewportTop(workingHeight, termHeight);
+		const viewportStart = Math.max(0, workingHeight - termHeight);
 
 		// Composite each overlay
 		for (const { overlayLines, row, col, w } of rendered) {
@@ -1082,14 +1121,41 @@ export class TUI extends Container {
 		return buffer;
 	}
 
-	private expandLastChangedForKittyImages(firstChanged: number, lastChanged: number): number {
-		let expandedLastChanged = lastChanged;
-		for (let i = firstChanged; i < this.previousLines.length; i++) {
-			if (extractKittyImageIds(this.previousLines[i]).length > 0) {
-				expandedLastChanged = Math.max(expandedLastChanged, i);
-			}
+	private getKittyImageReservedRows(lines: string[], index: number, maxIndex = lines.length - 1): number {
+		const rows = extractKittyImageRows(lines[index] ?? "");
+		if (rows <= 1) return 1;
+
+		const maxRows = Math.min(rows, maxIndex - index + 1, lines.length - index);
+		let reservedRows = 1;
+		while (reservedRows < maxRows) {
+			const line = lines[index + reservedRows] ?? "";
+			if (isImageLine(line) || visibleWidth(line) > 0) break;
+			reservedRows++;
 		}
-		return expandedLastChanged;
+		return reservedRows;
+	}
+
+	private expandChangedRangeForKittyImages(
+		firstChanged: number,
+		lastChanged: number,
+		newLines: string[],
+	): { firstChanged: number; lastChanged: number } {
+		let expandedFirstChanged = firstChanged;
+		let expandedLastChanged = lastChanged;
+		const expandForLines = (lines: string[]): void => {
+			for (let i = 0; i < lines.length; i++) {
+				if (extractKittyImageIds(lines[i]).length === 0) continue;
+				const blockEnd = i + this.getKittyImageReservedRows(lines, i) - 1;
+				if (i >= firstChanged || (i <= lastChanged && blockEnd >= firstChanged)) {
+					expandedFirstChanged = Math.min(expandedFirstChanged, i);
+					expandedLastChanged = Math.max(expandedLastChanged, blockEnd);
+				}
+			}
+		};
+
+		expandForLines(this.previousLines);
+		expandForLines(newLines);
+		return { firstChanged: expandedFirstChanged, lastChanged: expandedLastChanged };
 	}
 
 	private deleteChangedKittyImages(firstChanged: number, lastChanged: number): string {
@@ -1166,8 +1232,8 @@ export class TUI extends Container {
 	 * @returns Cursor position { row, col } or null if no marker found
 	 */
 	private extractCursorPosition(lines: string[], height: number): { row: number; col: number } | null {
-		// Only scan the visible viewport (respects scroll offset)
-		const viewportTop = this.computeViewportTop(lines.length, height);
+		// Only scan the bottom `height` lines (visible viewport)
+		const viewportTop = Math.max(0, lines.length - height);
 		for (let row = lines.length - 1; row >= viewportTop; row--) {
 			const line = lines[row];
 			const markerIndex = line.indexOf(CURSOR_MARKER);
@@ -1185,50 +1251,14 @@ export class TUI extends Container {
 		return null;
 	}
 
-	/**
-	 * Compute the viewport top position, accounting for scroll offset.
-	 * When autoScroll is true, the viewport shows the bottom of content.
-	 * When autoScroll is false, the viewport is offset by scrollOffset lines from the bottom.
-	 */
-	private computeViewportTop(totalLines: number, height: number): number {
-		const bufferLength = Math.max(height, totalLines);
-		const bottomViewportTop = Math.max(0, bufferLength - height);
-		if (this.scrollOffset > 0) {
-			return Math.max(0, bottomViewportTop - this.scrollOffset);
-		}
-		return bottomViewportTop;
-	}
-
 	private doRender(): void {
 		if (this.stopped) return;
 		const width = this.terminal.columns;
 		const height = this.terminal.rows;
 		const widthChanged = this.previousWidth !== 0 && this.previousWidth !== width;
 		const heightChanged = this.previousHeight !== 0 && this.previousHeight !== height;
-
-		// Clamp scrollOffset to valid range based on current content size.
-		// This runs before viewport computation so the offset can't exceed available content.
 		const previousBufferLength = this.previousHeight > 0 ? this.previousViewportTop + this.previousHeight : height;
-		const contentLength = Math.max(this.previousLines.length, previousBufferLength);
-		const maxScrollOffset = Math.max(0, contentLength - height);
-		if (this.scrollOffset > maxScrollOffset) {
-			this.scrollOffset = maxScrollOffset;
-			if (this.scrollOffset === 0) {
-				this.autoScroll = true;
-			}
-		}
-
-		let prevViewportTop = heightChanged
-			? this.computeViewportTop(previousBufferLength, height)
-			: !this.autoScroll
-				? this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height)
-				: // When auto-scroll is re-enabled (scrollToBottom), the stored
-					// previousViewportTop may be from a scrolled position. Detect
-					// this by comparing against the computed bottom position.
-					this.previousViewportTop ===
-						this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height)
-					? this.previousViewportTop
-					: this.computeViewportTop(Math.max(this.previousLines.length, previousBufferLength), height);
+		let prevViewportTop = heightChanged ? Math.max(0, previousBufferLength - height) : this.previousViewportTop;
 		let viewportTop = prevViewportTop;
 		let hardwareCursorRow = this.hardwareCursorRow;
 		const computeLineDiff = (targetRow: number): number => {
@@ -1250,32 +1280,6 @@ export class TUI extends Container {
 
 		newLines = this.applyLineResets(newLines);
 
-		// Write every rendered line to the terminal so the native scrollback
-		// buffer contains the full content. Used for session switches and
-		// terminal resizes where wrapping changes invalidate old scrollback.
-		const flushAllLines = () => {
-			this.fullRedrawCount += 1;
-			let buf = "\x1b[?2026h";
-			buf += this.deleteKittyImages(this.previousKittyImageIds);
-			buf += "\x1b[2J\x1b[H\x1b[3J";
-			for (let i = 0; i < newLines.length; i++) {
-				if (i > 0) buf += "\r\n";
-				buf += newLines[i];
-			}
-			buf += "\x1b[?2026l";
-			this.terminal.write(buf);
-			this.cursorRow = Math.max(0, newLines.length - 1);
-			this.hardwareCursorRow = Math.max(0, newLines.length - 1);
-			this.maxLinesRendered = newLines.length;
-			this.previousViewportTop = this.computeViewportTop(newLines.length, height);
-			this.positionHardwareCursor(cursorPos, newLines.length);
-			this.previousLines = newLines;
-			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
-			this.previousWidth = width;
-			this.lastRenderedScrollOffset = this.scrollOffset;
-			this.previousHeight = height;
-		};
-
 		// Helper to clear scrollback and viewport and render all new lines
 		const fullRender = (clear: boolean): void => {
 			this.fullRedrawCount += 1;
@@ -1284,34 +1288,39 @@ export class TUI extends Container {
 				buffer += this.deleteKittyImages(this.previousKittyImageIds);
 				buffer += "\x1b[2J\x1b[H\x1b[3J"; // Clear screen, home, then clear scrollback
 			}
-
-			// Only render visible viewport lines based on current scroll offset
-			const viewportTopForRender = this.computeViewportTop(newLines.length, height);
-			const viewportEnd = Math.min(newLines.length, viewportTopForRender + height);
-			for (let i = viewportTopForRender; i < viewportEnd; i++) {
-				if (i > viewportTopForRender) buffer += "\r\n";
-				buffer += newLines[i];
+			for (let i = 0; i < newLines.length; i++) {
+				if (i > 0) buffer += "\r\n";
+				const line = newLines[i];
+				const isImage = isImageLine(line);
+				const imageReservedRows = isImage ? this.getKittyImageReservedRows(newLines, i) : 1;
+				if (imageReservedRows > 1 && imageReservedRows <= height) {
+					for (let row = 1; row < imageReservedRows; row++) {
+						buffer += "\r\n";
+					}
+					buffer += `\x1b[${imageReservedRows - 1}A`;
+					buffer += line;
+					buffer += `\x1b[${imageReservedRows - 1}B`;
+					i += imageReservedRows - 1;
+					continue;
+				}
+				buffer += line;
 			}
-			// Clear any remaining rows below the viewport content so the
-			// terminal is filled to full height even when content is sparse.
-			buffer += "\x1b[J";
 			buffer += "\x1b[?2026l"; // End synchronized output
 			this.terminal.write(buffer);
-
 			this.cursorRow = Math.max(0, newLines.length - 1);
-			this.hardwareCursorRow = Math.max(0, viewportEnd - 1);
+			this.hardwareCursorRow = this.cursorRow;
 			// Reset max lines when clearing, otherwise track growth
 			if (clear) {
 				this.maxLinesRendered = newLines.length;
 			} else {
 				this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
 			}
-			this.previousViewportTop = viewportTopForRender;
+			const bufferLength = Math.max(height, newLines.length);
+			this.previousViewportTop = Math.max(0, bufferLength - height);
 			this.positionHardwareCursor(cursorPos, newLines.length);
 			this.previousLines = newLines;
 			this.previousKittyImageIds = this.collectKittyImageIds(newLines);
 			this.previousWidth = width;
-			this.lastRenderedScrollOffset = this.scrollOffset;
 			this.previousHeight = height;
 		};
 
@@ -1323,16 +1332,6 @@ export class TUI extends Container {
 			fs.appendFileSync(logPath, msg);
 		};
 
-		// Force full re-render after session switch: write ALL content
-		// lines to the terminal so the native scrollback contains the
-		// complete session history, accessible via the scrollbar.
-		if (this._forceFullRender) {
-			this._forceFullRender = false;
-			logRedraw("force full render (all content to scrollback)");
-			flushAllLines();
-			return;
-		}
-
 		// First render - just output everything without clearing (assumes clean screen)
 		if (this.previousLines.length === 0 && !widthChanged && !heightChanged) {
 			logRedraw("first render");
@@ -1341,11 +1340,9 @@ export class TUI extends Container {
 		}
 
 		// Width changes always need a full re-render because wrapping changes.
-		// Write all content lines with new wrapping so terminal scrollback
-		// contains correctly-wrapped content, not stale old-wrapping lines.
 		if (widthChanged) {
 			logRedraw(`terminal width changed (${this.previousWidth} -> ${width})`);
-			flushAllLines();
+			fullRender(true);
 			return;
 		}
 
@@ -1354,7 +1351,7 @@ export class TUI extends Container {
 		// In that environment, a full redraw causes the entire history to replay on every toggle.
 		if (heightChanged && !isTermuxSession()) {
 			logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
-			flushAllLines();
+			fullRender(true);
 			return;
 		}
 
@@ -1363,8 +1360,7 @@ export class TUI extends Container {
 		// Configurable via setClearOnShrink() or PI_CLEAR_ON_SHRINK=0 env var
 		if (this.clearOnShrink && newLines.length < this.maxLinesRendered && this.overlayStack.length === 0) {
 			logRedraw(`clearOnShrink (maxLinesRendered=${this.maxLinesRendered})`);
-			this.terminal.write("\x1b[2J\x1b[H");
-			fullRender(false);
+			fullRender(true);
 			return;
 		}
 
@@ -1391,38 +1387,17 @@ export class TUI extends Container {
 			lastChanged = newLines.length - 1;
 		}
 		if (firstChanged !== -1) {
-			lastChanged = this.expandLastChangedForKittyImages(firstChanged, lastChanged);
+			const expandedRange = this.expandChangedRangeForKittyImages(firstChanged, lastChanged, newLines);
+			firstChanged = expandedRange.firstChanged;
+			lastChanged = expandedRange.lastChanged;
 		}
 		const appendStart = appendedLines && firstChanged === this.previousLines.length && firstChanged > 0;
 
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
-			if (this.scrollOffset !== this.lastRenderedScrollOffset) {
-				logRedraw("viewport shifted (scroll), no content changes");
-				// Clear screen without destroying scrollback, then re-render viewport.
-				// fullRender(true) would emit \x1b[3J which we want to avoid.
-				this.terminal.write("\x1b[2J\x1b[H");
-				fullRender(false);
-				return;
-			}
 			this.positionHardwareCursor(cursorPos, newLines.length);
 			this.previousViewportTop = prevViewportTop;
-			this.lastRenderedScrollOffset = this.scrollOffset;
 			this.previousHeight = height;
-			return;
-		}
-
-		// Detect viewport shift due to content size change.
-		// When the viewport top changes, unchanged lines appear at different screen
-		// positions. Differential rendering can't handle this because it maps content
-		// indices through the OLD viewport to compute screen movements.
-		// Note: some terminals (e.g. xterm.js) may handle the overflow gracefully by
-		// clamping cursor movements, but real terminals may leave stale content.
-		const newViewportTop = this.computeViewportTop(newLines.length, height);
-		if (newViewportTop !== prevViewportTop) {
-			logRedraw(`viewport shifted due to content change (${prevViewportTop} -> ${newViewportTop})`);
-			this.terminal.write("\x1b[2J\x1b[H");
-			fullRender(false);
 			return;
 		}
 
@@ -1435,8 +1410,7 @@ export class TUI extends Container {
 				const targetRow = Math.max(0, newLines.length - 1);
 				if (targetRow < prevViewportTop) {
 					logRedraw(`deleted lines moved viewport up (${targetRow} < ${prevViewportTop})`);
-					this.terminal.write("\x1b[2J\x1b[H");
-					fullRender(false);
+					fullRender(true);
 					return;
 				}
 				const lineDiff = computeLineDiff(targetRow);
@@ -1447,19 +1421,20 @@ export class TUI extends Container {
 				const extraLines = this.previousLines.length - newLines.length;
 				if (extraLines > height) {
 					logRedraw(`extraLines > height (${extraLines} > ${height})`);
-					this.terminal.write("\x1b[2J\x1b[H");
-					fullRender(false);
+					fullRender(true);
 					return;
 				}
-				if (extraLines > 0) {
-					buffer += "\x1b[1B";
+				const clearStartOffset = newLines.length === 0 ? 0 : 1;
+				if (extraLines > 0 && clearStartOffset > 0) {
+					buffer += `\x1b[${clearStartOffset}B`;
 				}
 				for (let i = 0; i < extraLines; i++) {
 					buffer += "\r\x1b[2K";
 					if (i < extraLines - 1) buffer += "\x1b[1B";
 				}
-				if (extraLines > 0) {
-					buffer += `\x1b[${extraLines}A`;
+				const moveBack = Math.max(0, extraLines - 1 + clearStartOffset);
+				if (moveBack > 0) {
+					buffer += `\x1b[${moveBack}A`;
 				}
 				buffer += "\x1b[?2026l";
 				this.terminal.write(buffer);
@@ -1479,23 +1454,7 @@ export class TUI extends Container {
 		// If the first changed line is above the previous viewport, we need a full redraw.
 		if (firstChanged < prevViewportTop) {
 			logRedraw(`firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`);
-			// Clear screen without destroying scrollback so terminal
-			// scrollbar preserves previously accumulated content.
-			this.terminal.write("\x1b[2J\x1b[H");
-			fullRender(false);
-			return;
-		}
-
-		// When auto-scroll is off (user scrolled up) and content grew, diff rendering
-		// would need to scroll the viewport to show new content. Since the user wants
-		// to keep reading older content, fall back to a full render that preserves
-		// the current scroll offset.
-		if (!this.autoScroll && appendStart) {
-			logRedraw("user scrolled up, content grew");
-			// Clear screen without destroying scrollback so terminal
-			// scrollbar preserves previously accumulated content.
-			this.terminal.write("\x1b[2J\x1b[H");
-			fullRender(false);
+			fullRender(true);
 			return;
 		}
 
@@ -1533,9 +1492,31 @@ export class TUI extends Container {
 		const renderEnd = Math.min(lastChanged, newLines.length - 1);
 		for (let i = firstChanged; i <= renderEnd; i++) {
 			if (i > firstChanged) buffer += "\r\n";
-			buffer += "\x1b[2K"; // Clear current line
 			const line = newLines[i];
 			const isImage = isImageLine(line);
+			const imageReservedRows = isImage ? this.getKittyImageReservedRows(newLines, i, renderEnd) : 1;
+			if (imageReservedRows > 1) {
+				const imageStartScreenRow = i - viewportTop;
+				if (imageStartScreenRow < 0 || imageStartScreenRow + imageReservedRows > height) {
+					logRedraw(
+						`kitty image pre-clear would scroll (${imageStartScreenRow} + ${imageReservedRows} > ${height})`,
+					);
+					fullRender(true);
+					return;
+				}
+
+				buffer += "\x1b[2K";
+				for (let row = 1; row < imageReservedRows; row++) {
+					buffer += "\r\n\x1b[2K";
+				}
+				buffer += `\x1b[${imageReservedRows - 1}A`;
+				buffer += line;
+				buffer += `\x1b[${imageReservedRows - 1}B`;
+				i += imageReservedRows - 1;
+				continue;
+			}
+
+			buffer += "\x1b[2K"; // Clear current line
 			if (!isImage && visibleWidth(line) > width) {
 				// Log all lines to crash file for debugging
 				const crashLogPath = path.join(os.homedir(), ".pi", "agent", "pi-crash.log");
@@ -1627,19 +1608,7 @@ export class TUI extends Container {
 		this.hardwareCursorRow = finalCursorRow;
 		// Track terminal's working area (grows but doesn't shrink unless cleared)
 		this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
-		this.previousViewportTop = this.computeViewportTop(newLines.length, height);
-		this.lastRenderedScrollOffset = this.scrollOffset;
-
-		// Defensive: clamp hardwareCursorRow to the visible viewport range.
-		// If viewport tracking drifts (e.g. after flushAllLines), hardwareCursorRow
-		// can land outside [previousViewportTop, previousViewportTop + height - 1],
-		// causing positionHardwareCursor to issue off-screen movements.
-		const viewBottom = this.previousViewportTop + height - 1;
-		if (this.hardwareCursorRow < this.previousViewportTop) {
-			this.hardwareCursorRow = this.previousViewportTop;
-		} else if (this.hardwareCursorRow > viewBottom) {
-			this.hardwareCursorRow = viewBottom;
-		}
+		this.previousViewportTop = Math.max(prevViewportTop, finalCursorRow - height + 1);
 
 		// Position hardware cursor for IME
 		this.positionHardwareCursor(cursorPos, newLines.length);
@@ -1665,13 +1634,8 @@ export class TUI extends Container {
 		const targetRow = Math.max(0, Math.min(cursorPos.row, totalLines - 1));
 		const targetCol = Math.max(0, cursorPos.col);
 
-		// Move cursor from current position to target.
-		// Only move within the visible viewport; if the target is outside,
-		// clamp the movement to stay on-screen and avoid scrolling the terminal.
-		const viewportTop = this.computeViewportTop(totalLines, this.terminal.rows);
-		const viewportBottom = viewportTop + this.terminal.rows - 1;
-		const safeTarget = Math.max(viewportTop, Math.min(targetRow, viewportBottom));
-		const rowDelta = safeTarget - this.hardwareCursorRow;
+		// Move cursor from current position to target
+		const rowDelta = targetRow - this.hardwareCursorRow;
 		let buffer = "";
 		if (rowDelta > 0) {
 			buffer += `\x1b[${rowDelta}B`; // Move down
@@ -1685,11 +1649,66 @@ export class TUI extends Container {
 			this.terminal.write(buffer);
 		}
 
-		this.hardwareCursorRow = safeTarget;
+		this.hardwareCursorRow = targetRow;
 		if (this.showHardwareCursor) {
 			this.terminal.showCursor();
 		} else {
 			this.terminal.hideCursor();
 		}
+	}
+
+	/**
+	 * Query the terminal's default background color with OSC 11 (`ESC ] 11 ; ? BEL`).
+	 * @param timeoutMs Query timeout in milliseconds.
+	 * @returns Promise containing the parsed RGB color, or undefined if it times out or fails to parse.
+	 */
+	queryTerminalBackgroundColor({ timeoutMs }: { timeoutMs: number }): Promise<RgbColor | undefined> {
+		return new Promise((resolve) => {
+			const query: PendingOsc11BackgroundQuery = {
+				settled: false,
+				resolve,
+				timer: undefined,
+			};
+
+			query.timer = setTimeout(() => {
+				if (query.settled) {
+					return;
+				}
+				query.settled = true;
+				query.timer = undefined;
+				query.resolve?.(undefined);
+				query.resolve = undefined;
+			}, timeoutMs);
+			this.pendingOsc11BackgroundQueries.push(query);
+			this.pendingOsc11BackgroundReplies += 1;
+			this.terminal.write("\x1b]11;?\x07");
+		});
+	}
+
+	/**
+	 * Query the terminal's color-scheme preference with DSR (`CSI ? 996 n`).
+	 * Terminals that support the color palette notification protocol reply with
+	 * `CSI ? 997 ; 1 n` for dark or `CSI ? 997 ; 2 n` for light.
+	 */
+	queryTerminalColorScheme({ timeoutMs }: { timeoutMs: number }): Promise<TerminalColorScheme | undefined> {
+		return new Promise((resolve) => {
+			let settled = false;
+			let timer: NodeJS.Timeout | undefined;
+			let unsubscribe: () => void = () => {};
+			const settle = (scheme: TerminalColorScheme | undefined) => {
+				if (settled) return;
+				settled = true;
+				if (timer) {
+					clearTimeout(timer);
+					timer = undefined;
+				}
+				unsubscribe();
+				resolve(scheme);
+			};
+
+			unsubscribe = this.onTerminalColorSchemeChange(settle);
+			timer = setTimeout(() => settle(undefined), timeoutMs);
+			this.terminal.write("\x1b[?996n");
+		});
 	}
 }

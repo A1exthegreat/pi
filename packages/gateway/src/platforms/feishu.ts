@@ -169,13 +169,37 @@ export class FeishuAdapter extends BasePlatformAdapter {
 		return this.config.domain === "lark" ? LARK_DOMAIN : FEISHU_DOMAIN;
 	}
 
+	private resolvedAppId: string | undefined;
+	private resolvedAppSecret: string | undefined;
+
+	/** Resolve a config value that may be "$ENV_VAR" → process.env.ENV_VAR, or a literal. */
+	private resolveConfig(value: string): string {
+		if (value.startsWith("$")) {
+			const envVal = process.env[value.slice(1)];
+			return envVal !== undefined ? envVal : value;
+		}
+		return value;
+	}
+
+	private resolveAppId(): string {
+		if (this.resolvedAppId) return this.resolvedAppId;
+		this.resolvedAppId = this.resolveConfig(this.config.appId);
+		return this.resolvedAppId;
+	}
+
+	private resolveAppSecret(): string {
+		if (this.resolvedAppSecret) return this.resolvedAppSecret;
+		this.resolvedAppSecret = this.resolveConfig(this.config.appSecret);
+		return this.resolvedAppSecret;
+	}
+
 	private async fetchTenantToken(): Promise<TenantToken> {
 		const response = await fetch(`${this.domainUrl}/open-apis/auth/v3/tenant_access_token/internal`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				app_id: this.config.appId,
-				app_secret: this.config.appSecret,
+				app_id: this.resolveAppId(),
+				app_secret: this.resolveAppSecret(),
 			}),
 		});
 
@@ -232,7 +256,7 @@ export class FeishuAdapter extends BasePlatformAdapter {
 		const { default: WebSocket } = await import("ws");
 		const token = await this.ensureToken();
 		const wsUrl = `${this.domainUrl.replace("https://", "wss://")}/open-apis/ws?token=${token}`;
-		console.log("[Feishu] Connecting to WebSocket:", wsUrl.slice(0, 80) + "...");
+		console.log(`[Feishu] Connecting to WebSocket: ${wsUrl.slice(0, 80)}...`);
 
 		const connect = () => {
 			if (!this.shouldReconnect) return;

@@ -27,7 +27,6 @@ export interface Keybindings {
 	"tui.editor.yank": true;
 	"tui.editor.yankPop": true;
 	"tui.editor.undo": true;
-	"tui.editor.insertSpace": true;
 	// Generic input actions
 	"tui.input.newLine": true;
 	"tui.input.submit": true;
@@ -40,12 +39,6 @@ export interface Keybindings {
 	"tui.select.pageDown": true;
 	"tui.select.confirm": true;
 	"tui.select.cancel": true;
-	// Viewport scrolling
-	"tui.scroll.pageUp": true;
-	"tui.scroll.pageDown": true;
-	"tui.scroll.toBottom": true;
-	// Debug
-	"tui.debug": true;
 }
 
 export type Keybinding = keyof Keybindings;
@@ -122,10 +115,6 @@ export const TUI_KEYBINDINGS = {
 	"tui.editor.yank": { defaultKeys: "ctrl+y", description: "Yank" },
 	"tui.editor.yankPop": { defaultKeys: "alt+y", description: "Yank pop" },
 	"tui.editor.undo": { defaultKeys: "ctrl+-", description: "Undo" },
-	"tui.editor.insertSpace": {
-		defaultKeys: "shift+space",
-		description: "Insert regular space",
-	},
 	"tui.input.newLine": { defaultKeys: "shift+enter", description: "Insert newline" },
 	"tui.input.submit": { defaultKeys: "enter", description: "Submit input" },
 	"tui.input.tab": { defaultKeys: "tab", description: "Tab / autocomplete" },
@@ -141,22 +130,6 @@ export const TUI_KEYBINDINGS = {
 	"tui.select.cancel": {
 		defaultKeys: ["escape", "ctrl+c"],
 		description: "Cancel selection",
-	},
-	"tui.scroll.pageUp": {
-		defaultKeys: "shift+pageUp",
-		description: "Scroll viewport page up",
-	},
-	"tui.scroll.pageDown": {
-		defaultKeys: "shift+pageDown",
-		description: "Scroll viewport page down",
-	},
-	"tui.scroll.toBottom": {
-		defaultKeys: "shift+end",
-		description: "Scroll viewport to bottom",
-	},
-	"tui.debug": {
-		defaultKeys: "shift+ctrl+d",
-		description: "Open debug panel",
 	},
 } as const satisfies KeybindingDefinitions;
 
