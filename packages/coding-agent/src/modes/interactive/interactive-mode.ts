@@ -1425,7 +1425,11 @@ export class InteractiveMode {
 						return { cancelled: true };
 					}
 
+					this.statusContainer.clear();
+					this.pendingTools.clear();
+					this.pendingMessagesContainer.clear();
 					this.chatContainer.clear();
+					this.ui.scrollToBottom();
 					this.renderInitialMessages();
 					if (result.editorText && !this.editor.getText().trim()) {
 						this.editor.setText(result.editorText);
@@ -4405,6 +4409,10 @@ export class InteractiveMode {
 						}
 
 						// Update UI
+						this.statusContainer.clear();
+						this.pendingTools.clear();
+						this.pendingMessagesContainer.clear();
+						this.ui.scrollToBottom();
 						this.chatContainer.clear();
 						this.renderInitialMessages();
 						if (result.editorText && !this.editor.getText().trim()) {
