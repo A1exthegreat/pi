@@ -949,4 +949,76 @@ describe("TUI viewport overwrite during multi-phase streaming", () => {
 
 		tui.stop();
 	});
+
+	it("preserves footer after container clear and rebuild", async () => {
+		const terminal = new LoggingVirtualTerminal(40, 10);
+		const tui = new TUI(terminal);
+		const chat = new ChatComponent();
+		const footer = new FooterComponent();
+		tui.addChild(chat);
+		tui.addChild(footer);
+
+		// Phase 1: Render initial content
+		chat.lines = Array.from({ length: 6 }, (_, i) => `Line ${i}`);
+		tui.start();
+		await terminal.waitForRender();
+
+		let viewport = terminal.getViewport();
+		// Total: 6 chat + 2 footer = 8 lines, viewport shows last 10
+		assert.ok(viewport[6]?.includes("footer line 0"), `Footer at row 6 initially: ${viewport[6]}`);
+
+		// Phase 2: Simulate container clear and complete rebuild
+		// (This simulates what happens in navigateTree: clear + renderInitialMessages)
+		chat.lines = []; // Clear all chat content
+		tui.requestRender();
+		await terminal.waitForRender();
+
+		// Container should be empty now
+		assert.strictEqual(chat.lines.length, 0, "Chat should be empty after clear");
+
+		// Phase 3: Rebuild with new content
+		chat.lines = Array.from({ length: 8 }, (_, i) => `New line ${i}`);
+		tui.requestRender();
+		await terminal.waitForRender();
+
+		viewport = terminal.getViewport();
+		// Total: 8 chat + 2 footer = 10 lines, exactly fills height
+		// Footer should be at the bottom (either line 0 or line 1)
+		assert.ok(viewport[9]?.includes("footer"), `Footer at row 9 after rebuild: ${viewport[9]}`);
+
+		tui.stop();
+	});
+
+	it("handles rapid clear-render cycles without artifacts", async () => {
+		const terminal = new LoggingVirtualTerminal(40, 8);
+		const tui = new TUI(terminal);
+		const chat = new ChatComponent();
+		const footer = new FooterComponent();
+		tui.addChild(chat);
+		tui.addChild(footer);
+
+		// Start with some initial content
+		chat.lines = Array.from({ length: 4 }, (_, i) => `Initial ${i}`);
+		tui.start();
+		await terminal.waitForRender();
+
+		// Rapid clear and rebuild cycles - simulate navigateTree state changes
+		for (let i = 0; i < 3; i++) {
+			chat.lines = []; // Clear all chat content
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			chat.lines = Array.from({ length: 6 }, (_, j) => `Cycle ${i} line ${j}`);
+			tui.requestRender();
+			await terminal.waitForRender();
+		}
+
+		const viewport = terminal.getViewport();
+		// Footer should always be at the bottom
+		assert.ok(viewport[7]?.includes("footer"), `Footer visible at row 7: ${viewport[7]}`);
+		// Should show last cycle's content
+		assert.ok(viewport.some((l) => l.includes("Cycle 2")), `Last cycle visible: ${JSON.stringify(viewport)}`);
+
+		tui.stop();
+	});
 });
