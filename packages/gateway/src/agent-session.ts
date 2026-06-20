@@ -36,7 +36,29 @@ export async function createAgentSessionHandle(config: GatewayConfig): Promise<A
 	const authStorage = AuthStorage.create(config.agentDir ? `${config.agentDir}/auth.json` : undefined);
 	const modelRegistry = ModelRegistry.create(authStorage);
 
-	// Apply API key override
+	// Register custom LLM providers (cstcloud, ustc-llm, dashscope, etc.) before
+	// createAgentSession so its model auto-detection finds them.
+	if (config.customProviders && config.customProviders.length > 0) {
+		for (const provider of config.customProviders) {
+			modelRegistry.registerProvider(provider.name, {
+				baseUrl: provider.baseUrl,
+				// Support $ENV_VAR_NAME for apiKey (resolved at request time)
+				apiKey: provider.apiKey,
+				api: (provider.api as import("@earendil-works/pi-ai").Api) ?? "openai-completions",
+				models: provider.models.map((m) => ({
+					id: m.id,
+					name: m.name,
+					reasoning: m.reasoning,
+					input: m.input,
+					cost: m.cost,
+					contextWindow: m.contextWindow,
+					maxTokens: m.maxTokens,
+				})),
+			});
+		}
+	}
+
+	// Apply API key override (e.g. for a default/bundled provider)
 	if (config.apiKey && config.model?.provider) {
 		authStorage.setRuntimeApiKey(config.model.provider, config.apiKey);
 	}
@@ -53,7 +75,7 @@ export async function createAgentSessionHandle(config: GatewayConfig): Promise<A
 
 	// Apply model override
 	if (config.model?.provider && config.model?.model) {
-		const models = await modelRegistry.getAvailable();
+		const models = modelRegistry.getAvailable();
 		const model = models.find((m) => m.provider === config.model!.provider && m.id === config.model!.model);
 		if (model) {
 			await session.setModel(model);

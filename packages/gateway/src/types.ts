@@ -157,6 +157,29 @@ export interface AutomationBlueprint {
 	tags: string[];
 }
 
+// ── Custom provider config (mirrors pi-coding-agent's ProviderConfigInput) ──
+/**
+ * Minimal description of a model exposed by a custom provider.
+ * api: must be "openai-completions" for cstcloud/ustc-llm/dashscope.
+ */
+export interface CustomProviderModel {
+	id: string;
+	name: string;
+	reasoning: boolean;
+	input: ("text" | "image")[];
+	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	contextWindow: number;
+	maxTokens: number;
+}
+
+export interface CustomProviderConfig {
+	name: string;
+	baseUrl: string;
+	apiKey: string;
+	api?: string;
+	models: CustomProviderModel[];
+}
+
 // ── Gateway configuration ────────────────────────────────────────────────
 
 export interface FeishuConfig {
@@ -221,6 +244,8 @@ export interface GatewayConfig {
 	};
 	/** API key override */
 	apiKey?: string;
+	/** Custom LLM providers (cstcloud, ustc-llm, dashscope, etc.) */
+	customProviders?: CustomProviderConfig[];
 	/** Working directory for the agent */
 	cwd?: string;
 	/** Pi agent directory override */
