@@ -3251,6 +3251,9 @@ export class InteractiveMode {
 
 	private rebuildChatFromMessages(forceRender = false): void {
 		this.chatContainer.clear();
+		// Also clear related containers for consistent state
+		this.pendingTools.clear();
+		this.pendingMessagesContainer.clear();
 		const context = this.sessionManager.buildSessionContext();
 		this.renderSessionContext(context);
 		// renderSessionContext calls requestRender(false);
