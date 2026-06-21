@@ -11,11 +11,12 @@
  * - Interactive card button-click events
  */
 
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createDecipheriv, createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { FeishuConfig, InboundMessage } from "../types.ts";
 import { BasePlatformAdapter, messageDeduplicator } from "./base.ts";
+import { FeishuWSClient, type WSClientCallbacks, type WSClientConfig } from "./feishu-ws.ts";
 
 // ── Constants ────────────────────────────────────────────────────────────
 
@@ -25,8 +26,6 @@ const TOKEN_REFRESH_MARGIN_SECONDS = 300; // Refresh 5 min before expiry
 const DEDUP_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const WEBHOOK_BODY_LIMIT = 1 * 1024 * 1024; // 1 MB
 const WEBHOOK_RATE_LIMIT = 120; // per minute per IP
-const WS_RECONNECT_DELAY_MS = 30000; // 30s base reconnect delay
-
 // ── Types ────────────────────────────────────────────────────────────────
 
 interface TenantToken {
@@ -91,12 +90,6 @@ interface FeishuCardActionEvent {
 	};
 }
 
-interface WebSocketMessage {
-	type: string;
-	data?: unknown;
-	event?: FeishuMessageEvent | FeishuCardActionEvent;
-}
-
 // ── Adapter implementation ───────────────────────────────────────────────
 
 export class FeishuAdapter extends BasePlatformAdapter {
@@ -105,11 +98,10 @@ export class FeishuAdapter extends BasePlatformAdapter {
 
 	private config: FeishuConfig;
 	private token: TenantToken | null = null;
-	private ws: import("ws").WebSocket | null = null;
-	private wsReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	private httpServer: ReturnType<typeof createServer> | null = null;
-	private shouldReconnect = false;
 	private botOpenId = "";
+	private wsClient: FeishuWSClient | null = null;
+
 	constructor(config: FeishuConfig) {
 		super();
 		this.config = config;
@@ -119,8 +111,6 @@ export class FeishuAdapter extends BasePlatformAdapter {
 	// ── Connection ──────────────────────────────────────────────────────
 
 	async connect(): Promise<void> {
-		this.shouldReconnect = true;
-
 		// Fetch tenant access token
 		this.token = await this.fetchTenantToken();
 
@@ -137,16 +127,9 @@ export class FeishuAdapter extends BasePlatformAdapter {
 	}
 
 	async disconnect(): Promise<void> {
-		this.shouldReconnect = false;
-
-		if (this.wsReconnectTimeout) {
-			clearTimeout(this.wsReconnectTimeout);
-			this.wsReconnectTimeout = null;
-		}
-
-		if (this.ws) {
-			this.ws.close(1000, "Gateway shutdown");
-			this.ws = null;
+		if (this.wsClient) {
+			this.wsClient.disconnect();
+			this.wsClient = null;
 		}
 
 		if (this.httpServer) {
@@ -250,67 +233,46 @@ export class FeishuAdapter extends BasePlatformAdapter {
 		}
 	}
 
-	// ── WebSocket connection ────────────────────────────────────────────
+	// ── WebSocket connection (via FeishuWSClient) ────────────────────────────
 
 	private async startWebSocket(): Promise<void> {
-		const { default: WebSocket } = await import("ws");
-		const token = await this.ensureToken();
-		const wsUrl = `${this.domainUrl.replace("https://", "wss://")}/open-apis/ws?token=${token}`;
-		console.log(`[Feishu] Connecting to WebSocket: ${wsUrl.slice(0, 80)}...`);
-
-		const connect = () => {
-			if (!this.shouldReconnect) return;
-
-			this.ws = new WebSocket(wsUrl);
-
-			this.ws.on("open", () => {
-				console.log("[Feishu] WebSocket connected");
-			});
-
-			this.ws.on("message", (raw: Buffer) => {
-				console.log("[Feishu] WebSocket message received:", raw.toString().slice(0, 200));
-				this.handleWebSocketMessage(raw);
-			});
-
-			this.ws.on("close", (code, _reason) => {
-				console.log(`[Feishu] WebSocket closed: code=${code}`);
-				this.ws = null;
-				if (this.shouldReconnect) {
-					const delay = Math.min(WS_RECONNECT_DELAY_MS * 2, 300000);
-					this.wsReconnectTimeout = setTimeout(connect, delay);
-				}
-			});
-
-			this.ws.on("error", (err) => {
-				console.log("[Feishu] WebSocket error:", err.message);
-				// Error will trigger close event, which handles reconnect
-			});
+		const wsConfig: WSClientConfig = {
+			domainUrl: this.domainUrl,
+			appId: this.resolveAppId(),
+			appSecret: this.resolveAppSecret(),
 		};
 
-		connect();
+		const callbacks: WSClientCallbacks = {
+			onEvent: (payload: Buffer) => {
+				this.handleFeishuEvent(payload);
+			},
+		};
+
+		this.wsClient = new FeishuWSClient(wsConfig, callbacks);
+		await this.wsClient.connect();
 	}
 
-	private handleWebSocketMessage(raw: Buffer): void {
+	private handleFeishuEvent(payload: Buffer): void {
 		try {
-			const msg = JSON.parse(raw.toString()) as WebSocketMessage;
+			const parsed = JSON.parse(payload.toString("utf-8")) as {
+				type: string;
+				event?: FeishuMessageEvent | FeishuCardActionEvent;
+			};
+			if (parsed.type !== "event" || !parsed.event) return;
 
-			if (msg.type === "event" && msg.event) {
-				const header = msg.event.header;
-				const dedupKey = header.event_id;
+			const event = parsed.event;
+			const header = (event as FeishuMessageEvent).header;
+			const dedupKey = header.event_id;
+			if (this.dedup.has(dedupKey)) return;
+			this.dedup.add(dedupKey);
 
-				if (this.dedup.has(dedupKey)) return;
-				this.dedup.add(dedupKey);
-
-				switch (header.event_type) {
-					case "im.message.receive_v1":
-						if ("message" in msg.event) {
-							this.handleMessageEvent(msg.event as FeishuMessageEvent);
-						}
-						break;
-					case "card.action.trigger":
-						this.handleCardAction(msg.event as FeishuCardActionEvent);
-						break;
-				}
+			switch (header.event_type) {
+				case "im.message.receive_v1":
+					if ("message" in event) this.handleMessageEvent(event as FeishuMessageEvent);
+					break;
+				case "card.action.trigger":
+					this.handleCardAction(event as FeishuCardActionEvent);
+					break;
 			}
 		} catch {
 			// Ignore malformed messages
@@ -458,12 +420,9 @@ export class FeishuAdapter extends BasePlatformAdapter {
 			const key = Buffer.from(this.config.encryptKey, "utf-8");
 			// SHA256 hash of the key to get 32 bytes
 			const hash = createHash("sha256").update(key).digest();
-			const decipher = (() => {
-				// Feishu uses AES-256-CBC
-				const crypto = require("node:crypto") as typeof import("node:crypto");
-				const iv = Buffer.alloc(16, 0); // Feishu uses all-zero IV
-				return crypto.createDecipheriv("aes-256-cbc", hash, iv);
-			})();
+			// Feishu uses AES-256-CBC
+			const iv = Buffer.alloc(16, 0); // Feishu uses all-zero IV
+			const decipher = createDecipheriv("aes-256-cbc", hash, iv);
 
 			const decoded = Buffer.from(encrypted, "base64");
 			const decrypted = decipher.update(decoded);
