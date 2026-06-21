@@ -1,10 +1,13 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
+import type { SettingsManager } from "./settings-manager.ts";
+import { isInstallTelemetryEnabled } from "./telemetry.ts";
 
 const OPENROUTER_HOST = "openrouter.ai";
 const NVIDIA_NIM_HOST = "integrate.api.nvidia.com";
 const CLOUDFLARE_API_HOST = "api.cloudflare.com";
 const CLOUDFLARE_AI_GATEWAY_HOST = "gateway.ai.cloudflare.com";
 const OPENCODE_HOST = "opencode.ai";
+const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
 
 function matchesHost(baseUrl: string, expectedHost: string): boolean {
 	try {
@@ -31,9 +34,21 @@ function isCloudflareModel(model: Model<Api>): boolean {
 	);
 }
 
-function getDefaultAttributionHeaders(model: Model<Api>): Record<string, string> | undefined {
+function isVercelGatewayModel(model: Model<Api>): boolean {
+	return model.provider === "vercel-ai-gateway" || matchesHost(model.baseUrl, VERCEL_GATEWAY_HOST);
+}
+
+function getDefaultAttributionHeaders(
+	model: Model<Api>,
+	settingsManager: SettingsManager,
+): Record<string, string> | undefined {
+	if (!isInstallTelemetryEnabled(settingsManager)) {
+		return undefined;
+	}
+
 	if (isOpenRouterModel(model)) {
 		return {
+			"HTTP-Referer": "https://pi.dev",
 			"X-OpenRouter-Title": "pi",
 			"X-OpenRouter-Categories": "cli-agent",
 		};
@@ -48,6 +63,13 @@ function getDefaultAttributionHeaders(model: Model<Api>): Record<string, string>
 	if (isCloudflareModel(model)) {
 		return {
 			"User-Agent": "pi-coding-agent",
+		};
+	}
+
+	if (isVercelGatewayModel(model)) {
+		return {
+			"http-referer": "https://pi.dev",
+			"x-title": "pi",
 		};
 	}
 
@@ -68,12 +90,13 @@ function getSessionHeaders(model: Model<Api>, sessionId: string | undefined): Re
 
 export function mergeProviderAttributionHeaders(
 	model: Model<Api>,
+	settingsManager: SettingsManager,
 	sessionId: string | undefined,
 	...headerSources: Array<Record<string, string> | undefined>
 ): Record<string, string> | undefined {
 	const merged = {
 		...getSessionHeaders(model, sessionId),
-		...getDefaultAttributionHeaders(model),
+		...getDefaultAttributionHeaders(model, settingsManager),
 	};
 
 	for (const headers of headerSources) {

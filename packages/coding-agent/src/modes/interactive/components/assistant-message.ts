@@ -12,12 +12,10 @@ const OSC133_ZONE_FINAL = "\x1b]133;C\x07";
 export class AssistantMessageComponent extends Container {
 	private contentContainer: Container;
 	private hideThinkingBlock: boolean;
-	private thinkingExpanded = false;
 	private markdownTheme: MarkdownTheme;
 	private hiddenThinkingLabel: string;
 	private lastMessage?: AssistantMessage;
 	private hasToolCalls = false;
-	private onThinkingToggle?: (expanded: boolean) => void;
 
 	constructor(
 		message?: AssistantMessage,
@@ -30,7 +28,6 @@ export class AssistantMessageComponent extends Container {
 		this.hideThinkingBlock = hideThinkingBlock;
 		this.markdownTheme = markdownTheme;
 		this.hiddenThinkingLabel = hiddenThinkingLabel;
-		this.thinkingExpanded = false;
 
 		// Container for text/thinking content
 		this.contentContainer = new Container();
@@ -57,67 +54,6 @@ export class AssistantMessageComponent extends Container {
 
 	setHiddenThinkingLabel(label: string): void {
 		this.hiddenThinkingLabel = label;
-		if (this.lastMessage) {
-			this.updateContent(this.lastMessage);
-		}
-	}
-
-	/**
-	 * Set both hide and expand state atomically, triggering a single content update.
-	 */
-	setThinkingState(hide: boolean, expanded: boolean): void {
-		this.hideThinkingBlock = hide;
-		this.thinkingExpanded = expanded;
-		if (this.lastMessage) {
-			this.updateContent(this.lastMessage);
-		}
-	}
-
-	/**
-	 * Toggle between collapsed and expanded thinking display.
-	 * When hideThinkingBlock is false (show thinking): collapses to hidden label.
-	 * When hideThinkingBlock is true (hide thinking) and collapsed: expands to show content.
-	 * When hideThinkingBlock is true (hide thinking) and expanded: collapses back to hidden label.
-	 * Returns the new expanded state.
-	 */
-	toggleThinkingExpand(): boolean {
-		if (!this.hideThinkingBlock) {
-			// Currently showing thinking - collapse to hidden label
-			this.thinkingExpanded = false;
-			this.setHideThinkingBlock(true);
-		} else if (this.thinkingExpanded) {
-			// Currently expanded - collapse back to hidden label
-			this.thinkingExpanded = false;
-		} else {
-			// Currently hidden - expand to show thinking content
-			this.thinkingExpanded = true;
-		}
-		this.onThinkingToggle?.(this.thinkingExpanded);
-		if (this.lastMessage) {
-			this.updateContent(this.lastMessage);
-		}
-		return this.thinkingExpanded;
-	}
-
-	/**
-	 * Get the current expand state of thinking content.
-	 */
-	isThinkingExpanded(): boolean {
-		return this.thinkingExpanded && this.hideThinkingBlock;
-	}
-
-	/**
-	 * Set a callback for when thinking expand state changes.
-	 */
-	setOnThinkingToggle(callback: (expanded: boolean) => void): void {
-		this.onThinkingToggle = callback;
-	}
-
-	/**
-	 * Reset thinking expand state to hidden label (not expanded).
-	 */
-	resetThinkingExpand(): void {
-		this.thinkingExpanded = false;
 		if (this.lastMessage) {
 			this.updateContent(this.lastMessage);
 		}
@@ -163,27 +99,10 @@ export class AssistantMessageComponent extends Container {
 					.some((c) => (c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim()));
 
 				if (this.hideThinkingBlock) {
-					if (this.thinkingExpanded) {
-						// Show expanded thinking content with collapse indicator
-						this.contentContainer.addChild(
-							new Text(theme.fg("dim", "[-] ") + theme.italic(theme.fg("thinkingText", "Thinking")), 0, 0),
-						);
-						this.contentContainer.addChild(
-							new Markdown(content.thinking.trim(), 1, 0, this.markdownTheme, {
-								color: (text: string) => theme.fg("thinkingText", text),
-								italic: true,
-							}),
-						);
-					} else {
-						// Show static thinking label with expand indicator
-						this.contentContainer.addChild(
-							new Text(
-								theme.fg("mdLink", "[+] ") + theme.italic(theme.fg("thinkingText", this.hiddenThinkingLabel)),
-								1,
-								0,
-							),
-						);
-					}
+					// Show static thinking label when hidden
+					this.contentContainer.addChild(
+						new Text(theme.italic(theme.fg("thinkingText", this.hiddenThinkingLabel)), 1, 0),
+					);
 					if (hasVisibleContentAfter) {
 						this.contentContainer.addChild(new Spacer(1));
 					}

@@ -321,17 +321,11 @@ export function getLatestCompactionEntry(entries: SessionEntry[]): CompactionEnt
  * Build the session context from entries using tree traversal.
  * If leafId is provided, walks from that entry to root.
  * Handles compaction and branch summaries along the path.
- *
- * @param entries - All session entries
- * @param leafId - Current leaf to traverse from (null = no messages, undefined = last entry)
- * @param byId - Optional uuid index for entries
- * @param labelsById - Optional map of entry labels (entries with these labels are excluded from context)
  */
 export function buildSessionContext(
 	entries: SessionEntry[],
 	leafId?: string | null,
 	byId?: Map<string, SessionEntry>,
-	labelsById?: Map<string, string>,
 ): SessionContext {
 	// Build uuid index if not available
 	if (!byId) {
@@ -363,9 +357,10 @@ export function buildSessionContext(
 	const path: SessionEntry[] = [];
 	let current: SessionEntry | undefined = leaf;
 	while (current) {
-		path.unshift(current);
+		path.push(current);
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
+	path.reverse();
 
 	// Extract settings and find compaction
 	let thinkingLevel = "off";
@@ -392,14 +387,6 @@ export function buildSessionContext(
 	const messages: AgentMessage[] = [];
 
 	const appendMessage = (entry: SessionEntry) => {
-		// Skip entries that have special labels (e.g., "retried" from /retry extension)
-		if (labelsById?.has(entry.id)) {
-			const label = labelsById.get(entry.id);
-			if (label === "retried") {
-				return; // Don't include retried messages in LLM context
-			}
-		}
-
 		if (entry.type === "message") {
 			messages.push(entry.message);
 		} else if (entry.type === "custom_message") {
@@ -1166,19 +1153,19 @@ export class SessionManager {
 		const startId = fromId ?? this.leafId;
 		let current = startId ? this.byId.get(startId) : undefined;
 		while (current) {
-			path.unshift(current);
+			path.push(current);
 			current = current.parentId ? this.byId.get(current.parentId) : undefined;
 		}
+		path.reverse();
 		return path;
 	}
 
 	/**
 	 * Build the session context (what gets sent to the LLM).
 	 * Uses tree traversal from current leaf.
-	 * Entries with label "retried" are excluded from the context.
 	 */
 	buildSessionContext(): SessionContext {
-		return buildSessionContext(this.getEntries(), this.leafId, this.byId, this.labelsById);
+		return buildSessionContext(this.getEntries(), this.leafId, this.byId);
 	}
 
 	/**
@@ -1305,8 +1292,16 @@ export class SessionManager {
 			throw new Error(`Entry ${leafId} not found`);
 		}
 
-		// Filter out LabelEntry from path - we'll recreate them from the resolved map
-		const pathWithoutLabels = path.filter((e) => e.type !== "label");
+		// Filter out LabelEntry from path - we'll recreate them from the resolved map.
+		// Because labels are real tree entries, later entries can be children of labels;
+		// removing labels requires re-chaining the retained path to avoid orphaned subtrees.
+		const pathWithoutLabels: SessionEntry[] = [];
+		let pathParentId: string | null = null;
+		for (const entry of path) {
+			if (entry.type === "label") continue;
+			pathWithoutLabels.push({ ...entry, parentId: pathParentId });
+			pathParentId = entry.id;
+		}
 
 		const newSessionId = createSessionId();
 		const timestamp = new Date().toISOString();

@@ -26,7 +26,6 @@ export interface AppKeybindings {
 	"app.message.followUp": true;
 	"app.message.dequeue": true;
 	"app.clipboard.pasteImage": true;
-	"app.config.exit": true;
 	"app.session.new": true;
 	"app.session.tree": true;
 	"app.session.fork": true;
@@ -53,9 +52,6 @@ export interface AppKeybindings {
 	"app.tree.filter.all": true;
 	"app.tree.filter.cycleForward": true;
 	"app.tree.filter.cycleBackward": true;
-	"app.scroll.pageUp": true;
-	"app.scroll.pageDown": true;
-	"app.scroll.toBottom": true;
 }
 
 export type AppKeybinding = keyof AppKeybindings;
@@ -89,7 +85,7 @@ export const KEYBINDINGS = {
 	"app.tools.expand": { defaultKeys: "ctrl+o", description: "Toggle tool output" },
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
-		description: "Cycle thinking: show → collapsed → expanded",
+		description: "Toggle thinking blocks",
 	},
 	"app.session.toggleNamedFilter": {
 		defaultKeys: "ctrl+n",
@@ -106,10 +102,6 @@ export const KEYBINDINGS = {
 	"app.message.dequeue": {
 		defaultKeys: "alt+up",
 		description: "Restore queued messages",
-	},
-	"app.config.exit": {
-		defaultKeys: "ctrl+c",
-		description: "Exit configuration panel",
 	},
 	"app.clipboard.pasteImage": {
 		defaultKeys: process.platform === "win32" ? "alt+v" : "ctrl+v",
@@ -206,18 +198,6 @@ export const KEYBINDINGS = {
 	"app.tree.filter.cycleBackward": {
 		defaultKeys: "shift+ctrl+o",
 		description: "Tree filter: cycle backward",
-	},
-	"app.scroll.pageUp": {
-		defaultKeys: "shift+pageUp",
-		description: "Scroll viewport page up",
-	},
-	"app.scroll.pageDown": {
-		defaultKeys: "shift+pageDown",
-		description: "Scroll viewport page down",
-	},
-	"app.scroll.toBottom": {
-		defaultKeys: "shift+end",
-		description: "Scroll viewport to bottom",
 	},
 } as const satisfies KeybindingDefinitions;
 
